@@ -21,7 +21,7 @@ enum TweaksMain {
 /// Spotlight or Raycast) shows its settings window. AppKit only: SwiftUI stays unmapped
 /// while Tweaks is idle.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // The XCTest host returns before touching any user preference model, including
     // migrations performed by initializers.
@@ -123,6 +123,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func checkForUpdates() { AppUpdate.performMenuAction() }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(checkForUpdates) {
+            item.title = AppUpdate.menuTitle
+            return !AppUpdate.isPreparing
+        }
+        return true
+    }
 
     @objc private func quitFromMenu() {
         Self.reallyQuit = true
