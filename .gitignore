@@ -18,6 +18,7 @@ xcuserdata/
 *.xccovarchive
 *.xcresult
 
-# Claude Code: keep local state out, track the shared skills
+# Local agent metadata
 .claude/*
 !.claude/skills/
+
