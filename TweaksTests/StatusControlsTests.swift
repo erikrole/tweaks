@@ -34,6 +34,67 @@ final class StatusControlsTests: XCTestCase {
         XCTAssertEqual(FeatureRuntime.resolve(enabled: false, runtime: .init(phase: .ready, message: "Restored")).phase, .off)
     }
 
+    func testAwayDoesNotDimWhileAnotherAppShowsVideo() {
+        let video: [String: Any] = ["AssertType": "PreventUserIdleDisplaySleep", "AssertLevel": 255, "Process Name": "Safari"]
+        XCTAssertTrue(IdleDimmer.holdsDisplayOn([42: [video]], excluding: 7))
+        XCTAssertFalse(IdleDimmer.holdsDisplayOn([7: [video]], excluding: 7), "Tweaks' own Keep Awake hold")
+        XCTAssertFalse(IdleDimmer.holdsDisplayOn([42: [["AssertType": "PreventUserIdleSystemSleep", "AssertLevel": 255]]], excluding: 7))
+        XCTAssertFalse(IdleDimmer.holdsDisplayOn([120: [["AssertType": "InternalPreventDisplaySleep", "AssertLevel": 255]]], excluding: 7))
+        XCTAssertFalse(IdleDimmer.holdsDisplayOn([42: [["AssertType": "PreventUserIdleDisplaySleep", "AssertLevel": 0]]], excluding: 7))
+        XCTAssertFalse(IdleDimmer.holdsDisplayOn([42: [["AssertType": "PreventUserIdleDisplaySleep", "AssertLevel": 255, "Process Name": "caffeinate"]]], excluding: 7))
+        XCTAssertTrue(IdleDimmer.holdsDisplayOn([42: [["AssertType": "NoDisplaySleepAssertion", "AssertLevel": 255]]], excluding: 7))
+    }
+
+    func testVideoStartingWhileDimmedWakesButDimNowDuringPlaybackHolds() {
+        XCTAssertTrue(IdleDimmer.videoShouldWake(heldAtDim: false, heldNow: true))
+        XCTAssertFalse(IdleDimmer.videoShouldWake(heldAtDim: true, heldNow: true))
+        XCTAssertFalse(IdleDimmer.videoShouldWake(heldAtDim: false, heldNow: false))
+    }
+
+    func testLegacyKeyboardRestoreOnlyWritesToMatchingDarkKeyboard() {
+        var current: [UInt64: Float] = [1: 0, 2: 0.7]
+        var written: [UInt64: Float] = [:]
+        let remaining = LegacyKeyboardBacklightRestore.recover(
+            ["1": 0.4, "2": 0.3, "3": 0.6, "invalid": 0.8], present: [1, 2]
+        ) { current[$0] ?? .nan } restore: { id, level in
+            written[id] = level
+            current[id] = level
+            return true
+        }
+        XCTAssertEqual(written, [1: 0.4])
+        XCTAssertEqual(remaining, ["3": 0.6])
+    }
+
+    func testLegacyKeyboardRestoreKeepsFailedAndUnverifiedWritesPending() {
+        let levels: [String: Float] = ["1": 0.4, "2": 0.5]
+        let remaining = LegacyKeyboardBacklightRestore.recover(
+            levels, present: [1, 2], brightness: { _ in 0 }, restore: { id, _ in id == 2 }
+        )
+        XCTAssertEqual(remaining, levels)
+    }
+
+    func testAwayLetsTheLockScreenSleepButKeepsTheMacAwake() {
+        let display = "PreventUserIdleDisplaySleep", system = "PreventUserIdleSystemSleep"
+        XCTAssertEqual(KeepAwake.assertionType(keepsDisplayOn: true, dimsWhenIdle: true, locked: false), display)
+        XCTAssertEqual(KeepAwake.assertionType(keepsDisplayOn: true, dimsWhenIdle: true, locked: true), system)
+        XCTAssertEqual(KeepAwake.assertionType(keepsDisplayOn: true, dimsWhenIdle: false, locked: true), display, "Screen on is explicit")
+        XCTAssertEqual(KeepAwake.assertionType(keepsDisplayOn: false, dimsWhenIdle: false, locked: false), system)
+    }
+
+    func testSavedSessionResumesOnlyWhileStillValid() throws {
+        let now = Date()
+        let away = KeepAwake.Saved(until: .indefinitely, keepsDisplayOn: true, onlyOnPower: false, dimsWhenIdle: true)
+        let data = try JSONEncoder().encode(away)
+        XCTAssertEqual(try JSONDecoder().decode(KeepAwake.Saved.self, from: data), away)
+        XCTAssertNotNil(KeepAwake.resumable(away, now: now, isRunning: { _ in true }, launchDate: { _ in nil }))
+        var timed = away; timed.until = .date(now.addingTimeInterval(-1))
+        XCTAssertNil(KeepAwake.resumable(timed, now: now, isRunning: { _ in true }, launchDate: { _ in nil }))
+        let launched = Date(timeIntervalSince1970: 1_000)
+        var app = away; app.until = .appQuits(pid: 42, name: "Media Encoder", launched: launched)
+        XCTAssertNotNil(KeepAwake.resumable(app, now: now, isRunning: { _ in true }, launchDate: { _ in launched }))
+        XCTAssertNil(KeepAwake.resumable(app, now: now, isRunning: { _ in true }, launchDate: { _ in launched.addingTimeInterval(5) }))
+    }
+
     func testChosenAppSessionEndsWhenPIDIsReused() {
         let launched = Date().addingTimeInterval(-100)
         let until = KeepAwake.Until.appQuits(pid: 42, name: "Selected", launched: launched)
@@ -122,6 +183,21 @@ final class StatusControlsTests: XCTestCase {
         XCTAssertEqual(controller.featureStatus(for: .autoConnectShares).phase, .waiting)
         XCTAssertEqual(defaults.persistentDomain(forName: domain)! as NSDictionary, before)
         XCTAssertNil(controller.keepAwake.session)
+    }
+
+    func testSettingsSearchFiltersCategoriesAndRowsWithoutWritingPreferences() {
+        let settings = TweakSettings(defaults: defaults)
+        let controller = TweakController(defaults: defaults); controller.settings = settings
+        let before = defaults.persistentDomain(forName: domain)! as NSDictionary
+        let window = SettingsWindowController(settings: settings, tweaks: controller, launchAtLogin: LaunchAtLoginController())
+        defer { window.close() }
+        window.filterSettings("fantastical")
+        XCTAssertEqual(window.selectedPane, .files)
+        XCTAssertEqual(window.toggleRows[.calendarInvites]?.isHidden, false)
+        XCTAssertEqual(window.toggleRows[.lowercaseExtensions]?.isHidden, true)
+        window.filterSettings("")
+        XCTAssertEqual(window.toggleRows[.lowercaseExtensions]?.isHidden, false)
+        XCTAssertEqual(defaults.persistentDomain(forName: domain)! as NSDictionary, before)
     }
 
     func testExpandedSessionControlsScheduleDocumentMeasurement() async throws {

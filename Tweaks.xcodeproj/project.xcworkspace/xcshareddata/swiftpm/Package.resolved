@@ -1,12 +1,12 @@
 {
-  "originHash" : "81b7be30dcd150c0c2c07d67c773b6f7b8401b0d4773ce9fc759c5e49f6dfa26",
+  "originHash" : "89c9fa1dcfb724508acd0d9dd68a1bb52e9c9c600db862555ae40e6286e29bb4",
   "pins" : [
     {
-      "identity" : "appupdater",
+      "identity" : "app-updater",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/erikrole/AppUpdater.git",
+      "location" : "https://github.com/erikrole/app-updater.git",
       "state" : {
-        "revision" : "3c10ddd4e91de8d6f18b5ac6f244d6f50e857bce"
+        "revision" : "e40e410da1362a5fd4b88f5b479b34af9c530d5b"
       }
     }
   ],

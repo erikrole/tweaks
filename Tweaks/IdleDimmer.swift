@@ -4,8 +4,8 @@ import Darwin
 import IOKit.pwr_mgt
 
 /// Away mode's screen: the display never sleeps (so macOS never locks), but the built-in
-/// panel fades to 0, external displays fade to black and the keyboard light goes off after
-/// a short idle. Any input brings it back, including remote or agent control. Nothing
+/// panel fades to 0 and external displays fade to black after a short idle. Any input
+/// brings the displays back, including remote or agent control. Nothing
 /// covers the screen, so screenshots still show the real desktop. The Mac stays unlocked
 /// while this runs.
 ///
@@ -28,13 +28,15 @@ final class IdleDimmer {
     private var fadeStep = 0
     private var dimmedAt = Date.distantPast
     private var lastInput = Date()
+    /// A video hold present when the screen went dark (Dim now during playback). Only a
+    /// hold that appears later, like autoplay, brings the screen back.
+    private var videoHeldAtDim = false
     /// Original built-in levels, by display. Persisted until each one is back.
     private var savedBrightness: [CGDirectDisplayID: Float] = [:] {
         didSet { Self.persist(savedBrightness) }
     }
     /// What Tweaks last set, so a higher reading means the user raised it.
     private var lastSet: [CGDirectDisplayID: Float] = [:]
-    private let keyboard = KeyboardBacklight()
 
     private static let restoreKey = "darkScreenRestoreBrightness"
     /// Idle this long before the screen dims.
@@ -47,11 +49,10 @@ final class IdleDimmer {
     private static let fadeSteps = 16
 
     /// `recover` is false for a second copy that's about to quit, so it can't undo the
-    /// running copy's saved levels.
+    /// running copy's saved display levels.
     init(recover: Bool = true) {
         guard recover else { return }
         restorePending(Self.loadPersisted())
-        KeyboardBacklight.recover()
     }
 
     // MARK: - Lifecycle
@@ -69,7 +70,7 @@ final class IdleDimmer {
             timer.tolerance = 5
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
-            declareActivity()
+            updateActivityAssertion()
         }
         if dimNow {
             // Let the panel or pill fade first, and don't count the key that asked for it.
@@ -105,7 +106,7 @@ final class IdleDimmer {
         guard isActive, isPaused else { return }
         isPaused = false
         lastInput = Date()
-        declareActivity()
+        updateActivityAssertion()
     }
 
     // MARK: - Idle
@@ -125,16 +126,69 @@ final class IdleDimmer {
         guard isActive else { return }
         retryPendingRestores()
         guard !isPaused else { return }
-        declareActivity() // keeps the screen saver, and its lock, from starting
+        updateActivityAssertion()
         if isDimmed {
             if userRaisedBrightness() { inputArrived(); return }
+            let videoHeld = Self.otherAppKeepsDisplayOn()
+            if Self.videoShouldWake(heldAtDim: videoHeldAtDim, heldNow: videoHeld) {
+                lastInput = Date()
+                undim()
+                return
+            }
+            if !videoHeld { videoHeldAtDim = false }
             reapplyDim() // auto-brightness or a new display
-        } else if idle >= Self.dimAfter {
+        } else if idle >= Self.dimAfter, !Self.otherAppKeepsDisplayOn() {
             dim()
         }
     }
 
-    private func declareActivity() {
+    // MARK: - Video playing
+
+    static func videoShouldWake(heldAtDim: Bool, heldNow: Bool) -> Bool { heldNow && !heldAtDim }
+
+    /// Display-on assertion types an app takes while it shows video (Safari, Chrome,
+    /// QuickTime, IINA, Zoom). `NoDisplaySleepAssertion` is the older name for the same hold.
+    nonisolated static let displayHoldTypes: Set<String> = ["PreventUserIdleDisplaySleep", "NoDisplaySleepAssertion"]
+    /// `caffeinate -d` from a script or agent is not someone watching, so Away still dims.
+    nonisolated static let ignoredDisplayHolders: Set<String> = ["caffeinate"]
+
+    /// True while another process holds a display-on assertion, which is how video players
+    /// say something is being watched. Tweaks' own Keep Awake hold is excluded.
+    static func otherAppKeepsDisplayOn() -> Bool {
+        var unmanaged: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&unmanaged) == kIOReturnSuccess,
+              let byProcess = unmanaged?.takeRetainedValue() as NSDictionary? else { return false }
+        var assertions: [pid_t: [[String: Any]]] = [:]
+        for case let (pid as NSNumber, list as [[String: Any]]) in byProcess {
+            assertions[pid.int32Value] = list
+        }
+        return holdsDisplayOn(assertions, excluding: getpid())
+    }
+
+    /// Pure filter over `IOPMCopyAssertionsByProcess` output, for tests.
+    nonisolated static func holdsDisplayOn(_ byProcess: [pid_t: [[String: Any]]], excluding me: pid_t) -> Bool {
+        byProcess.contains { pid, list in
+            pid != me && list.contains { assertion in
+                guard let type = assertion["AssertType"] as? String, displayHoldTypes.contains(type) else { return false }
+                if let level = assertion["AssertLevel"] as? Int, level == 0 { return false }
+                if let name = assertion["Process Name"] as? String, ignoredDisplayHolders.contains(name) { return false }
+                return true
+            }
+        }
+    }
+
+    private func updateActivityAssertion() {
+        // A user-activity assertion also keeps the keyboard backlight awake. The
+        // display-sleep hold is enough when the screen saver is explicitly off.
+        let domain = "com.apple.screensaver" as CFString
+        let key = "idleTime" as CFString
+        let idleTime = CFPreferencesAppValueIsForced(key, domain)
+            ? CFPreferencesCopyAppValue(key, domain)
+            : CFPreferencesCopyValue(key, domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
+        if (idleTime as? NSNumber)?.doubleValue == 0 {
+            releaseActivity()
+            return
+        }
         var id = activityAssertion
         if IOPMAssertionDeclareUserActivity("Away mode (Tweaks)" as CFString, kIOPMUserActiveLocal, &id) == kIOReturnSuccess {
             activityAssertion = id
@@ -242,8 +296,8 @@ final class IdleDimmer {
         guard !isDimmed, !isPaused else { return }
         for id in Self.builtInDisplays { _ = saveLevel(id) }
         dimmedAt = Date()
+        videoHeldAtDim = Self.otherAppKeepsDisplayOn()
         isDimmed = true
-        keyboard.turnOff()
         fadeStep = 0
         let fade = Timer(timeInterval: Self.fadeDuration / Double(Self.fadeSteps), repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.advanceFade() }
@@ -275,7 +329,6 @@ final class IdleDimmer {
         for id in Self.onlineDisplays where CGDisplayIsBuiltin(id) == 0 {
             CGSetDisplayTransferByFormula(id, 0, 0, 1, 0, 0, 1, 0, 0, 1)
         }
-        keyboard.turnOff()
     }
 
     /// Brightness keys or the Control Center slider moved a panel up while dark.
@@ -313,7 +366,6 @@ final class IdleDimmer {
         lastSet = [:]
         restorePending(savedBrightness)
         if wasDimmed { CGDisplayRestoreColorSyncSettings() }
-        keyboard.restore()
     }
 
     // MARK: - Restore and recovery
@@ -352,72 +404,72 @@ final class IdleDimmer {
     }
 }
 
-/// The keyboard backlight, through CoreBrightness's KeyboardBrightnessClient (private but
-/// long-stable). Changes aren't committed, so the saved preference stays as you set it.
+/// Finishes restores recorded by versions that dimmed the keyboard in Away.
 @MainActor
-private final class KeyboardBacklight {
+enum LegacyKeyboardBacklightRestore {
     private typealias Get = @convention(c) (AnyObject, Selector, UInt64) -> Float
-    private typealias Set = @convention(c) (AnyObject, Selector, Float, Int32, Bool, UInt64) -> Bool
+    private typealias Write = @convention(c) (AnyObject, Selector, Float, Int32, Bool, UInt64) -> Bool
 
     private static let getSelector = NSSelectorFromString("brightnessForKeyboard:")
     private static let setSelector = NSSelectorFromString("setBrightness:fadeSpeed:commit:forKeyboard:")
     private static let idsSelector = NSSelectorFromString("copyKeyboardBacklightIDs")
-
-    private lazy var client: NSObject? = {
-        _ = dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY)
-        guard let type = NSClassFromString("KeyboardBrightnessClient") as? NSObject.Type else { return nil }
-        let client = type.init()
-        let needed = [Self.getSelector, Self.setSelector, Self.idsSelector]
-        return needed.allSatisfy { client.responds(to: $0) } ? client : nil
-    }()
-
-    private var saved: [UInt64: Float] = [:] {
-        didSet { Self.persist(saved) }
-    }
-
-    /// Saved so a quit, crash or reinstall while dimmed doesn't leave the keyboard dark.
     private static let restoreKey = "darkScreenRestoreKeyboard"
 
-    private static func persist(_ levels: [UInt64: Float]) {
-        if levels.isEmpty { UserDefaults.standard.removeObject(forKey: restoreKey); return }
-        UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: levels.map { (String($0.key), $0.value) }), forKey: restoreKey)
+    private static let coreBrightness =
+        dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY)
+
+    static var hasPendingRecovery: Bool {
+        !(UserDefaults.standard.dictionary(forKey: restoreKey)?.isEmpty ?? true)
     }
 
-    /// Restores levels left behind by a previous run.
     static func recover() {
-        guard let stored = UserDefaults.standard.dictionary(forKey: restoreKey) as? [String: Float], !stored.isEmpty else { return }
-        let backlight = KeyboardBacklight()
-        backlight.saved = Dictionary(uniqueKeysWithValues: stored.compactMap { key, level in UInt64(key).map { ($0, level) } })
-        backlight.restore()
+        let defaults = UserDefaults.standard
+        guard let stored = defaults.dictionary(forKey: restoreKey) as? [String: Float],
+              !stored.isEmpty else { return }
+
+        guard coreBrightness != nil,
+              let type = NSClassFromString("KeyboardBrightnessClient") as? NSObject.Type else { return }
+        let client = type.init()
+        guard [getSelector, setSelector, idsSelector].allSatisfy({ client.responds(to: $0) }),
+              let ids = client.perform(idsSelector)?.takeRetainedValue() as? [NSNumber] else { return }
+
+        let get = unsafeBitCast(client.method(for: getSelector), to: Get.self)
+        let set = unsafeBitCast(client.method(for: setSelector), to: Write.self)
+        let remaining = recover(stored, present: Set(ids.map(\.uint64Value))) { id in
+            get(client, getSelector, id)
+        } restore: { id, level in
+            set(client, setSelector, level, 0, false, id)
+        }
+        if remaining.isEmpty {
+            defaults.removeObject(forKey: restoreKey)
+        } else if remaining != stored {
+            defaults.set(remaining, forKey: restoreKey)
+        }
     }
 
-    private var ids: [UInt64] {
-        guard let client else { return [] }
-        let list = client.perform(Self.idsSelector)?.takeRetainedValue() as? [NSNumber]
-        return list?.map(\.uint64Value) ?? []
-    }
-
-    func turnOff() {
-        guard let client else { return }
-        let get = unsafeBitCast(client.method(for: Self.getSelector), to: Get.self)
-        let set = unsafeBitCast(client.method(for: Self.setSelector), to: Set.self)
-        for id in ids {
-            if saved[id] == nil {
-                let level = get(client, Self.getSelector, id)
-                if level > 0.01 { saved[id] = level }
+    static func recover(
+        _ levels: [String: Float],
+        present: Set<UInt64>,
+        brightness: (UInt64) -> Float,
+        restore: (UInt64, Float) -> Bool
+    ) -> [String: Float] {
+        var remaining = levels
+        for (key, level) in levels {
+            guard let id = UInt64(key), level.isFinite, level > 0, level <= 1 else {
+                remaining[key] = nil
+                continue
             }
-            _ = set(client, Self.setSelector, 0, 500, false, id)
+            guard present.contains(id) else { continue }
+            let current = brightness(id)
+            guard current.isFinite, current >= 0 else { continue }
+            if current > 0 {
+                // A newer brightness setting takes precedence over the legacy record.
+                remaining[key] = nil
+            } else if restore(id, level) {
+                let restored = brightness(id)
+                if restored > 0, abs(restored - level) <= 0.01 { remaining[key] = nil }
+            }
         }
-    }
-
-    func restore() {
-        guard let client, !saved.isEmpty else { return }
-        let set = unsafeBitCast(client.method(for: Self.setSelector), to: Set.self)
-        let present = Swift.Set(ids)
-        var remaining = saved
-        for (id, level) in saved where present.contains(id) && set(client, Self.setSelector, level, 0, false, id) {
-            remaining[id] = nil
-        }
-        saved = remaining
+        return remaining
     }
 }

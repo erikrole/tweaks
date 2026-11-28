@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- Add a sidebar keyword filter in Settings, live update status/actions and an Install updates on quit option in General, and an Open Login Items button when login-item approval is needed.
+- Pin AppUpdater to `e40e410da1362a5fd4b88f5b479b34af9c530d5b`.
+- Guard `SCDynamicStore` context lifetimes in Ethernet handoff and VPN reminders with retain/release boxes, bound `diskutil`/`ditto`/`hdiutil`/`spctl` subprocesses with timeouts, group multi-partition external drives before sleep eject, and refresh Quick Image Actions when new files are chosen in Finder.
+- When the screen saver is set to Never, Away stops declaring synthetic user activity so the macOS keyboard backlight can time out.
+- Away leaves keyboard backlighting to macOS. Pending brightness restores from older builds still work.
+- Away no longer dims the screen while another app keeps the display on for video.
+  `caffeinate -d` holds and Tweaks' own hold are ignored; Dim now still dims.
+- A video that starts while Away is dark brings the screen back. Dim now during
+  playback stays dark.
+- Away at the lock screen holds only the Mac awake, so the lock screen can sleep
+  instead of staying lit all night. Unlocking takes the display hold back.
+- Keep Awake sessions survive a Tweaks relaunch (reinstall, update, crash, restart).
+  Stopping it, or an end condition, forgets the session; expired ones don't resume.
+- Turning off "keep display on" during Away no longer lets the screen sleep and lock.
+- A tweaks:// link that launches Tweaks is no longer dropped.
+
 ## 0.1.11 — 2026-11-07
 
 - Add Send to Overcast to Finder and Files & Finder. Review downloaded MP3/M4A

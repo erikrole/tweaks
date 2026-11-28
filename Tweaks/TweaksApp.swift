@@ -21,7 +21,7 @@ enum TweaksMain {
 /// Spotlight or Raycast) shows its settings window. AppKit only: SwiftUI stays unmapped
 /// while Tweaks is idle.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // The XCTest host returns before touching any user preference model, including
     // migrations performed by initializers.
@@ -34,13 +34,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// (which would undo the running copy's saved screen and keyboard levels).
     private var started = false
 
+    /// Links that launched Tweaks arrive before `applicationDidFinishLaunching`; they wait here.
+    private var pendingURLs: [URL] = []
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        installURLHandler()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         guard InstanceGuard.mayRun else {
+            pendingURLs = []
             NSApp.terminate(nil)
             return
         }
-        installURLHandler()
         controller.settings = settings
         settings.onChange = { [weak self] tweak in
             self?.controller.apply(tweak)
@@ -48,6 +56,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         controller.start()
         started = true
+        controller.keepAwake.resumeSavedSession()
+        // After resuming, so a launching tweaks://awake/stop wins over the saved session.
+        let launchURLs = pendingURLs
+        pendingURLs = []
+        launchURLs.forEach(route)
         AppUpdate.busyReason = { [weak self] in self?.controller.updateBusyReason }
         AppUpdate.checkOnLaunch()
 
@@ -67,6 +80,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func handleURLEvent(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) {
         guard let text = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
               let url = URL(string: text) else { return }
+        guard started else { return pendingURLs.append(url) }
+        route(url)
+    }
+
+    private func route(_ url: URL) {
         if let files = ImageActionRequest.files(from: url) {
             controller.imageActions.show(files)
             return
@@ -102,17 +120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         settingsWindow?.showWindow(nil)
-        AppUpdate.updater.hostWindow = settingsWindow?.window
     }
 
-    @objc private func checkForUpdates() { AppUpdate.updater.performMenuAction() }
-
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(checkForUpdates) {
-            menuItem.title = AppUpdate.updater.menuTitle ?? "Check for Updates…"
-        }
-        return true
-    }
+    @objc private func checkForUpdates() { AppUpdate.performMenuAction() }
 
     @objc private func quitFromMenu() {
         Self.reallyQuit = true
@@ -121,10 +131,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Closing Settings leaves background work running. Explicit Quit commands
     /// and the Quit Tweaks button use the guarded app termination path.
-    /// Put the screen and keyboard light back if Away had them dimmed.
+    /// Restore the display if Away had dimmed it.
     func applicationWillTerminate(_ notification: Notification) {
         guard started else { return }
-        controller.keepAwake.stop()
+        // Keep the saved session so a reinstall, update or restart picks Away back up.
+        controller.keepAwake.stop(forget: false)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -151,7 +162,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 self.controller.apply(.preferEthernetForVPN)
                 HUD.show("Restoring Wi-Fi; Tweaks will keep running", symbol: "wifi.exclamationmark", duration: 4)
             }
-            sender.reply(toApplicationShouldTerminate: restored || systemQuit)
+            let allowTerminate = restored || systemQuit
+            if allowTerminate && !systemQuit && !AppUpdate.updater.isAwaitingRelaunch {
+                _ = AppUpdate.updater.applyOnQuitIfReady()
+            }
+            sender.reply(toApplicationShouldTerminate: allowTerminate)
         }
         controller.ethernetHandoff.prepareForTermination { restored in reply(restored) }
         // A handoff in progress can keep the network queue busy; don't wait on it forever.
@@ -197,6 +212,7 @@ final class TweakController {
     let recentActions = RecentActions()
     let automationPause: AutomationPause
     private let quitter = LastWindowQuitter()
+    private var keyboardRecoveryTimer: Timer?
     private let shareSleep: ShareSleepManager
     private let shareConnect = ShareAutoConnect()
     let ethernetHandoff = EthernetVPNHandoff()
@@ -282,10 +298,23 @@ final class TweakController {
     func start() {
         shareSleep.recoverPending()
         ethernetHandoff.recoverPending()
+        LegacyKeyboardBacklightRestore.recover()
+        if LegacyKeyboardBacklightRestore.hasPendingRecovery {
+            // A keyboard can reconnect without a wake or a display change.
+            let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.recoverLegacyKeyboardBacklight() }
+            }
+            keyboardRecoveryTimer = timer
+            timer.tolerance = 5
+            RunLoop.main.add(timer, forMode: .common)
+        }
         shortcuts.onChange = { [weak self] action in self?.register(action) }
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.didWake() }
+            MainActor.assumeIsolated {
+                self?.recoverLegacyKeyboardBacklight()
+                self?.didWake()
+            }
         }
         Tweak.allCases.forEach(apply)
         register(.cleanLink)
@@ -305,6 +334,14 @@ final class TweakController {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 MainActor.assumeIsolated { self?.refreshAccessibility() }
             }
+        }
+    }
+
+    private func recoverLegacyKeyboardBacklight() {
+        LegacyKeyboardBacklightRestore.recover()
+        if !LegacyKeyboardBacklightRestore.hasPendingRecovery {
+            keyboardRecoveryTimer?.invalidate()
+            keyboardRecoveryTimer = nil
         }
     }
 

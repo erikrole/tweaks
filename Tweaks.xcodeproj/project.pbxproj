@@ -399,7 +399,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					15E97068B15B6160EF4D1B48 = {
 						DevelopmentTeam = T26T3G8C7Q;
@@ -944,10 +944,10 @@
 /* Begin XCRemoteSwiftPackageReference section */
 		08AB5A2E51005A4459ADE6AF /* XCRemoteSwiftPackageReference "AppUpdater" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/erikrole/AppUpdater.git";
+			repositoryURL = "https://github.com/erikrole/app-updater.git";
 			requirement = {
 				kind = revision;
-				revision = 3c10ddd4e91de8d6f18b5ac6f244d6f50e857bce;
+				revision = e40e410da1362a5fd4b88f5b479b34af9c530d5b;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

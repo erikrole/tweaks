@@ -11,8 +11,8 @@ settings:
     TWEAKS_SOURCE_REVISION: local-development
 packages:
   AppUpdater:
-    url: https://github.com/erikrole/AppUpdater.git
-    revision: 3c10ddd4e91de8d6f18b5ac6f244d6f50e857bce
+    url: https://github.com/erikrole/app-updater.git
+    revision: e40e410da1362a5fd4b88f5b479b34af9c530d5b
   FinderUtilitiesKit:
     path: Packages/FinderUtilitiesKit
 targets:
