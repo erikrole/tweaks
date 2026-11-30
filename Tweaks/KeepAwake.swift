@@ -206,24 +206,6 @@ final class KeepAwake {
               dimsWhenIdle: session.dimsWhenIdle)
     }
 
-    func setKeepsDisplayOn(_ on: Bool) {
-        keepsDisplayOnByDefault = on
-        guard session != nil else { return }
-        // Away always holds the display: without it the screen sleeps and the Mac locks.
-        session?.keepsDisplayOn = on || session?.dimsWhenIdle == true
-        applyAssertion()
-        save()
-        updateStatusItem()
-    }
-
-    func setOnlyOnPower(_ on: Bool) {
-        onlyOnPowerByDefault = on
-        guard session != nil else { return }
-        session?.onlyOnPower = on
-        save()
-        check()
-    }
-
     // MARK: - Assertion
 
     private func applyAssertion() {
@@ -619,20 +601,6 @@ final class KeepAwake {
         case .indefinitely, .appQuits:
             return nil
         }
-    }
-
-    /// Times worth offering: the next two whole hours, 5 and 6 PM if still ahead, and midnight.
-    static func suggestedEndTimes(from now: Date, calendar: Calendar = .current) -> [Date] {
-        var times: [Date] = []
-        if let nextHour = calendar.nextDate(after: now, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) {
-            times.append(nextHour)
-            if let following = calendar.date(byAdding: .hour, value: 1, to: nextHour) { times.append(following) }
-        }
-        for hour in [17, 18] {
-            if let date = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: now), date > now { times.append(date) }
-        }
-        if let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) { times.append(midnight) }
-        return Array(Set(times)).filter { $0.timeIntervalSince(now) >= 10 * 60 }.sorted()
     }
 
     // MARK: - Status item

@@ -69,5 +69,4 @@ enum AppUpdate {
     }
 
     static func performMenuAction() { updater.performMenuAction() }
-    static func checkNow() { updater.checkNow() }
 }

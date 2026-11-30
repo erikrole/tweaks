@@ -72,8 +72,6 @@ struct PanelItem: Identifiable {
     let title: String
     var key: String?
     var symbol: String?
-    var icon: NSImage?
-    var prominent = false
     var detail: String?
     let run: @MainActor (KeepAwake) -> Void
 }

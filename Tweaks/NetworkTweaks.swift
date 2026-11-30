@@ -63,16 +63,6 @@ enum NetworkShares {
     /// All callers share a bounded, cancellable mount and conservative recovery gate.
     static func mount(_ url: URL) async -> Bool { await ShareMounter.shared.mount(url) }
 
-    static func unmount(_ share: Share) async -> Bool {
-        ShareMountSafety.shared.beginUnmount()
-        defer { ShareMountSafety.shared.endUnmount() }
-        return await withCheckedContinuation { continuation in
-            FileManager.default.unmountVolume(at: share.mountPoint, options: [.withoutUI]) { error in
-                continuation.resume(returning: error == nil)
-            }
-        }
-    }
-
     /// Whether the server answers on its file-sharing port within a second.
     static func isReachable(_ url: URL) async -> Bool {
         guard let host = url.host() else { return false }

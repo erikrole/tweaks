@@ -63,9 +63,6 @@ final class RepairTests: XCTestCase {
     }
 
     func testCapsLockPreservesDifferentDeviceValuesAndScopesThemToBoot() {
-        let table = "RegistryID Key Value\n100000b57 CapsLockDelayOverride 100000000\n100000b58 CapsLockDelayOverride 80000000\n100000b59 CapsLockDelayOverride (null)"
-        XCTAssertEqual(CapsLockDelay.table(hidutilOutput: table), ["100000b57": 100_000_000, "100000b58": 80_000_000])
-        XCTAssertNil(CapsLockDelay.parse(hidutilOutput: table), "Mixed delays cannot be restored as one scalar")
         CapsLockTweak.saveOriginals(["a": 100_000_000, "b": 80_000_000], boot: "boot1", defaults: defaults)
         CapsLockTweak.saveOriginals(["a": 0, "b": 0, "c": 50_000_000], boot: "boot1", defaults: defaults)
         XCTAssertEqual(CapsLockTweak.originals(boot: "boot1", defaults: defaults), ["a": 100_000_000, "b": 80_000_000, "c": 50_000_000])

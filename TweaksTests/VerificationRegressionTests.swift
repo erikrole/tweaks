@@ -33,12 +33,6 @@ final class VerificationRegressionTests: XCTestCase {
         }
     }
 
-    func testCapsLockAcceptsActualHidutilTableFormat() {
-        // This Mac's hidutil output is a table, not the JSON used by the old test.
-        let output = "RegistryID  Key                   Value\n100000b57   CapsLockDelayOverride   100000000\n"
-        XCTAssertEqual(CapsLockDelay.parse(hidutilOutput: output), 100_000_000)
-    }
-
     func testShortcutCollisionUsesPhysicalKeysNotDisplayLabel() throws {
         withDefaults { defaults in
             let store = ShortcutStore(defaults: defaults)

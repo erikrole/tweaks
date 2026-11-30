@@ -140,10 +140,6 @@ final class ShortcutStore {
         onChange?(action)
     }
 
-    func resetToDefault(_ action: ShortcutAction) {
-        set(action.defaultShortcut, for: action)
-    }
-
     private func save(_ action: ShortcutAction) {
         let data = shortcuts[action].flatMap { try? JSONEncoder().encode($0) } ?? Data()
         defaults.set(data, forKey: Self.key(action))

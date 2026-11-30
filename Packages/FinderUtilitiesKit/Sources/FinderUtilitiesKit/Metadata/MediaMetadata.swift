@@ -46,7 +46,6 @@ public protocol MetadataProvider: Sendable {
 
 public enum MetadataFailure: Error, Sendable, Equatable {
     case timedOut
-    case volumeCoolingDown
 }
 
 /// Facts a media reader (possibly loaded later, in another bundle) can hand back.

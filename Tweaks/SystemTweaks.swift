@@ -16,28 +16,6 @@ enum CapsLockDelay {
     static let systemDefaultNanoseconds = 250_000_000
     static let savedKey = "capsLockDelayOverrideOriginal"
 
-    static func parse(hidutilOutput: String) -> Int? {
-        let trimmed = hidutilOutput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != "(null)" else { return nil }
-        if let data = trimmed.data(using: .utf8),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let value = json["CapsLockDelayOverride"] as? Int, value >= 0 { return value }
-        let values = Set(table(hidutilOutput: trimmed).values)
-        // A single scalar must never flatten different device settings.
-        return values.count == 1 ? values.first : nil
-    }
-
-    static func table(hidutilOutput: String) -> [String: Int] {
-        var values: [String: Int] = [:]
-        for line in hidutilOutput.split(whereSeparator: \.isNewline) {
-            let fields = line.split(whereSeparator: \.isWhitespace)
-            guard fields.count == 3, UInt64(fields[0], radix: 16) != nil,
-                  fields[1] == "CapsLockDelayOverride", let value = Int(fields[2]), value >= 0 else { continue }
-            values[String(fields[0])] = value
-        }
-        return values
-    }
-
     /// A delay worth putting back. The tweak's own 0 is not an original setting.
     static func original(from current: Int?) -> Int? {
         guard let current, current > 0 else { return nil }
@@ -181,10 +159,6 @@ enum OutputAudio {
         )
     }
 
-    static func volume(device: AudioDeviceID? = nil) -> Float? {
-        volumes(device: device)?.values.max()
-    }
-
     static func volumes(device: AudioDeviceID? = nil) -> [UInt32: Float]? {
         guard let device = device ?? defaultDevice() else { return nil }
         return AudioVolumeChannels.snapshot(elements: volumeElements(device), read: { readScalar(device, element: $0) })
@@ -220,15 +194,6 @@ enum OutputAudio {
                                        write: { writeScalar(device, element: $0, $1) })
     }
 
-    @discardableResult
-    static func setVolume(_ volume: Float, device: AudioDeviceID? = nil) -> Bool {
-        guard let device = device ?? defaultDevice(), volume.isFinite else { return false }
-        let value = Float32(min(max(volume, 0), 1))
-        let elements = volumeElements(device)
-        let results = elements.map { writeScalar(device, element: $0, value) }
-        return !results.isEmpty && results.allSatisfy { $0 }
-    }
-
     static func isMuted() -> Bool {
         guard let device = defaultDevice() else { return false }
         var address = muteAddress()
@@ -246,18 +211,9 @@ enum OutputAudio {
     }
 }
 
-/// The volume to use after waking: unchanged if already at or under the cap.
+/// The default wake volume ceiling (`audioWakeMaximum`).
 enum WakeVolume {
     static let cap: Float = 0.4
-
-    static func target(current: Float, cap: Float = cap) -> Float? {
-        current > cap ? cap : nil
-    }
-
-    static func apply() {
-        guard let current = OutputAudio.volume(), let target = target(current: current) else { return }
-        _ = OutputAudio.capVolume(target)
-    }
 }
 
 /// Shows a speaker icon in the menu bar while the default output is muted. Listens for

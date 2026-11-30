@@ -206,12 +206,6 @@ final class BackgroundPerformanceTests: XCTestCase {
 
 @MainActor
 final class SystemTweakTests: XCTestCase {
-    func testWakeVolumeOnlyLowers() {
-        XCTAssertEqual(WakeVolume.target(current: 0.9), 0.4)
-        XCTAssertNil(WakeVolume.target(current: 0.3))
-        XCTAssertNil(WakeVolume.target(current: 0.4))
-    }
-
     func testMusicBlockWindow() {
         let key = Date(timeIntervalSince1970: 100)
         XCTAssertTrue(MusicLaunchBlocker.shouldBlock(launchAt: key.addingTimeInterval(1), lastPlayKey: key))
@@ -671,13 +665,6 @@ final class KeepAwakeTests: XCTestCase {
         XCTAssertNil(KeepAwake.until(minutes: nil, hours: nil, time: "25:00", now: now))
         XCTAssertNil(KeepAwake.until(minutes: "-5", hours: nil, time: nil, now: now))
     }
-
-    func testSuggestedTimesAreAheadAndSorted() {
-        let times = KeepAwake.suggestedEndTimes(from: now)
-        XCTAssertFalse(times.isEmpty)
-        XCTAssertEqual(times, times.sorted())
-        XCTAssertTrue(times.allSatisfy { $0.timeIntervalSince(now) >= 600 })
-    }
 }
 
 @MainActor
@@ -758,10 +745,6 @@ final class ShortcutTests: XCTestCase {
     }
 
     func testCapsLockRestoreUsesSavedDelayOrTheSystemDefault() {
-        XCTAssertNil(CapsLockDelay.parse(hidutilOutput: "(null)\n"))
-        XCTAssertNil(CapsLockDelay.parse(hidutilOutput: ""))
-        XCTAssertEqual(CapsLockDelay.parse(hidutilOutput: #"{"CapsLockDelayOverride":0}"#), 0)
-        XCTAssertEqual(CapsLockDelay.parse(hidutilOutput: #"{"CapsLockDelayOverride":100000000}"#), 100_000_000)
         XCTAssertNil(CapsLockDelay.original(from: nil))
         XCTAssertNil(CapsLockDelay.original(from: 0), "the tweak's own value is not an original setting")
         XCTAssertEqual(CapsLockDelay.original(from: 100_000_000), 100_000_000)
