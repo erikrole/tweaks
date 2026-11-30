@@ -113,8 +113,9 @@ access to their normal caches/test services; a sandbox denial is not a test resu
 - Duplicate review hashes in streaming chunks on the download session queue, with
   cancellation. Revalidate identities and all bytes before explicit trash; skip
   resource forks and hard links. A duplicate bypasses automatic ZIP/invite actions.
-- `TweaksTests/PropertyTests.swift` holds seeded property tests (SplitMix64; replay
-  with `TWEAKS_PROPERTY_SEED`, widen with `TWEAKS_PROPERTY_RUNS`). Never weaken a
+- `TweaksTests/PropertyTests.swift` holds seeded property tests (SplitMix64). A failure
+  prints a case seed; replay it with `TEST_RUNNER_TWEAKS_PROPERTY_SEED=<seed>` under
+  xcodebuild, and widen with `TEST_RUNNER_TWEAKS_PROPERTY_RUNS`. Never weaken a
   property to pass; a counterexample is a bug. Keep Awake link durations are finite
   and bounded (`KeepAwake.maximumLinkDuration`); `CPUSampler.mightBeRenderer` must
   stay a superset of `shouldMeasure`.

@@ -3,8 +3,9 @@ import IOKit.pwr_mgt
 import XCTest
 @testable import Tweaks
 
-/// Deterministic SplitMix64. Every property prints its seed on failure; set
-/// TWEAKS_PROPERTY_SEED to replay one, and TWEAKS_PROPERTY_RUNS to widen the search.
+/// Deterministic SplitMix64. A failure prints the failing case's seed. Replay just that
+/// case with TWEAKS_PROPERTY_SEED=<seed> (TEST_RUNNER_TWEAKS_PROPERTY_SEED under
+/// xcodebuild); TWEAKS_PROPERTY_RUNS widens the search.
 struct SeededGenerator: RandomNumberGenerator {
     private var state: UInt64
     init(seed: UInt64) { state = seed }
@@ -18,8 +19,9 @@ struct SeededGenerator: RandomNumberGenerator {
 }
 
 enum Property {
-    static var seed: UInt64 {
-        ProcessInfo.processInfo.environment["TWEAKS_PROPERTY_SEED"].flatMap(UInt64.init) ?? 0x7EA4_5EED
+    static let baseSeed: UInt64 = 0x7EA4_5EED
+    static var replaySeed: UInt64? {
+        ProcessInfo.processInfo.environment["TWEAKS_PROPERTY_SEED"].flatMap(UInt64.init)
     }
     static var runs: Int {
         ProcessInfo.processInfo.environment["TWEAKS_PROPERTY_RUNS"].flatMap(Int.init) ?? 500
@@ -28,12 +30,12 @@ enum Property {
     /// Runs `body` with fresh generators; the failure message names the seed and case.
     static func check(_ name: String, runs: Int = Property.runs, file: StaticString = #filePath, line: UInt = #line,
                       _ body: (inout SeededGenerator) -> String?) {
-        var outer = SeededGenerator(seed: seed ^ UInt64(truncatingIfNeeded: name.hashValueStable))
-        for index in 0..<runs {
-            let caseSeed = outer.next()
+        var outer = SeededGenerator(seed: baseSeed ^ name.hashValueStable)
+        let seeds = replaySeed.map { [$0] } ?? (0..<runs).map { _ in outer.next() }
+        for (index, caseSeed) in seeds.enumerated() {
             var rng = SeededGenerator(seed: caseSeed)
             if let failure = body(&rng) {
-                XCTFail("\(name) failed on case \(index), seed \(caseSeed): \(failure)", file: file, line: line)
+                XCTFail("\(name) failed on case \(index): \(failure). Replay: TWEAKS_PROPERTY_SEED=\(caseSeed)", file: file, line: line)
                 return
             }
         }
@@ -364,11 +366,15 @@ final class LinkPropertyTests: XCTestCase {
                 guard let index = remaining.firstIndex(of: item) else { return "\(item) was rewritten or reordered in \(cleaned)" }
                 remaining = remaining[remaining.index(after: index)...]
             }
-            for item in items where !kept.contains(item) {
+            // Site rules apply only on their own site; elsewhere only global tracking names go.
+            let site = LinkCleaner.siteKey(for: URLComponents(string: text)!.host!)
+            for item in items {
                 let name = item.name
-                let removable = name.lowercased().hasPrefix("utm_") || LinkCleaner.trackingParameters.contains(name)
-                    || LinkCleaner.siteParameters.values.contains { $0.contains(name) } || name.hasPrefix("ref")
-                if !removable { return "removed a non-tracking parameter \(name)" }
+                let removable = !(LinkCleaner.keepOnSites[site]?.contains(name) ?? false)
+                    && (name.lowercased().hasPrefix("utm_") || LinkCleaner.trackingParameters.contains(name)
+                        || (LinkCleaner.siteParameters[site]?.contains(name) ?? false)
+                        || (site == "amazon.com" && name.hasPrefix("ref")))
+                if kept.contains(item) == removable { return "\(name) on \(site): removable=\(removable) but kept=\(kept.contains(item))" }
             }
             return nil
         }
@@ -449,6 +455,10 @@ final class SmallInvariantPropertyTests: XCTestCase {
         }
     }
 
+    /// Automatic features added after the first release are opt-in (AGENTS.md); listed
+    /// explicitly so a changed default cannot pass by changing its own oracle.
+    private let optIn: Set<Tweak> = [.windowLayouts, .deviceVolumeLimits, .safeEjectHotKey, .duplicateDownloads, .preferEthernetForVPN]
+
     func testDefaultEnablementFollowsStoredValuesThenTheTweakDefault() {
         Property.check("settings.defaults", runs: 100) { rng in
             let domain = "TweaksDefaultsProperty-\(UUID().uuidString)"
@@ -462,7 +472,7 @@ final class SmallInvariantPropertyTests: XCTestCase {
             }
             let settings = TweakSettings(defaults: defaults)
             for tweak in Tweak.allCases where tweak != .autoConnectShares {
-                if settings.isOn(tweak) != (stored[tweak] ?? tweak.defaultEnabled) { return "\(tweak) stored=\(String(describing: stored[tweak]))" }
+                if settings.isOn(tweak) != (stored[tweak] ?? !optIn.contains(tweak)) { return "\(tweak) stored=\(String(describing: stored[tweak]))" }
             }
             return nil
         }
@@ -477,6 +487,65 @@ final class SmallInvariantPropertyTests: XCTestCase {
             let matched = CPUSampler.shouldMeasure(path)
             let prefilter = path.withCString { CPUSampler.mightBeRenderer($0) }
             return matched && !prefilter ? "prefilter drops \(path)" : nil
+        }
+    }
+}
+
+// MARK: - Share recovery and processes
+
+final class ShareAndProcessPropertyTests: XCTestCase {
+    private let main = ["objc_sync_enter", "_os_unfair_lock_lock_slow", "__ulock_wait2"]
+    private let stuck = ["netfs_Mount", "SMB_Mount", "GetNetworkAccountSID", "LsarGetUserName",
+                         "rpc__cn_call_transceive", "rpc__cn_assoc_receive_frag", "__psynch_cvwait"]
+
+    private func thread(_ number: Int, main: Bool, frames: [String]) -> String {
+        (["    10 Thread_\(number)" + (main ? " DispatchQueue_1: com.apple.main-thread (serial)" : "")]
+            + frames.map { "      10 \($0)" }).joined(separator: "\n")
+    }
+
+    /// e835daf: several retries each add a stuck mount thread; only some show LsarGetUserName.
+    func testKnownHangMatchesItsModel() {
+        Property.check("share.knownHang", runs: 300) { rng in
+            var threads: [String] = []
+            var number = 1
+            let mains = rng.pick([0, 1, 1, 1, 2])
+            let mainBlocked = rng.pick([true, true, false])
+            for _ in 0..<mains {
+                threads.append(thread(number, main: true, frames: mainBlocked ? main : ["mach_msg2_trap"])); number += 1
+            }
+            let mountCount = rng.pick([0, 1, 2, 3, 8, 9])
+            var allStuck = true
+            for _ in 0..<mountCount {
+                var frames = stuck
+                if rng.bool() { frames.removeAll { $0 == "LsarGetUserName" } }
+                if Int.random(in: 0..<6, using: &rng) == 0 {
+                    // Drop one frame of the ordered stuck stack (never netfs_Mount itself).
+                    let droppable = frames.indices.dropFirst().filter { frames[$0] != "LsarGetUserName" }
+                    frames.remove(at: rng.pick(Array(droppable))); allStuck = false
+                }
+                threads.append(thread(number, main: false, frames: frames)); number += 1
+            }
+            for _ in 0..<Int.random(in: 0...3, using: &rng) {
+                threads.append(thread(number, main: false, frames: ["start_wqthread", "_pthread_wqthread"])); number += 1
+            }
+            threads.shuffle(using: &rng)
+            let sample = "Call graph:\n" + threads.joined(separator: "\n")
+            let lookup = threads.contains { thread in
+                thread.contains("netfs_Mount") && ["GetNetworkAccountSID", "LsarGetUserName", "rpc__cn_call_transceive"].allSatisfy(thread.contains)
+            }
+            let expected = mains == 1 && mainBlocked && (1...8).contains(mountCount) && allStuck && lookup
+            return ShareHelperRecovery.knownHang(sample) == expected ? nil : "expected \(expected) for\n\(sample)"
+        }
+    }
+
+    /// 7fe08ec: the bounded runner must drain output concurrently across pipe-buffer sizes.
+    func testBoundedProcessRunnerReturnsEveryByteAtPipeBoundaries() {
+        Property.check("process.output", runs: 12) { rng in
+            let size = rng.pick([1, 2, 65_535, 65_536, 65_537, 1 << 20, (1 << 20) + 1, Int.random(in: 1...3_000_000, using: &rng)])  // BSD head rejects -c 0
+            guard let result = FileWork.runProcess("/usr/bin/head", ["-c", String(size), "/dev/zero"], timeout: 20) else {
+                return "nil result for \(size) bytes"
+            }
+            return result.status == 0 && result.output.count == size ? nil : "status \(result.status), \(result.output.count) of \(size) bytes"
         }
     }
 }
