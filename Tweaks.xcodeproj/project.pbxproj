@@ -29,6 +29,7 @@
 		448CF37AD4604CD8E4CC4E5C /* OvercastActionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F37A9C38C269DC3CE1B9FA9E /* OvercastActionsTests.swift */; };
 		44ABBC8B35F80D4BAA65E71A /* AppUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD52F0486774DCFB8EF18A2C /* AppUpdate.swift */; };
 		4DFCB8C814030C62E6CF0134 /* BundledMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68FBBFB6B0508737DB126C6C /* BundledMedia.swift */; };
+		53B550AAF69CFFF7A628D9CE /* PropertyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E1C2206779A9926C495A753 /* PropertyTests.swift */; };
 		546AF80ADAB685C308098398 /* OvercastActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF50DB7F8A09FD16962FD044 /* OvercastActions.swift */; };
 		56A1877977FD5F2E0742F856 /* ShareConnectionRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4437269ADC4A1BDE79462983 /* ShareConnectionRecoveryTests.swift */; };
 		591127B1B673B1D25A23A9DB /* ImageActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65593DCDCEE0B2DE1F9E5E2C /* ImageActions.swift */; };
@@ -147,6 +148,7 @@
 		95088360DF10A9B9311768E8 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		9816CFB9221F42C12C38D8B0 /* FileWork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileWork.swift; sourceTree = "<group>"; };
 		9D69E6C921208ED675457D48 /* FinderSyncExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinderSyncExtension.swift; sourceTree = "<group>"; };
+		9E1C2206779A9926C495A753 /* PropertyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PropertyTests.swift; sourceTree = "<group>"; };
 		A74EE40D5EAF2E275336729E /* DeviceVolumeLimits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceVolumeLimits.swift; sourceTree = "<group>"; };
 		A97347D2AD675A4B3B0CF966 /* KeepAwake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepAwake.swift; sourceTree = "<group>"; };
 		AF9A66277A10A3BC8DB07E0B /* AudioActionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioActionsTests.swift; sourceTree = "<group>"; };
@@ -204,6 +206,7 @@
 				D6B27B5F7E0DFA2B3A1FBF45 /* HardeningTests.swift */,
 				296B1A2CE476FD1B61F9EE8F /* NewTweakTests.swift */,
 				F37A9C38C269DC3CE1B9FA9E /* OvercastActionsTests.swift */,
+				9E1C2206779A9926C495A753 /* PropertyTests.swift */,
 				1C3459226D31B8F11A25AABD /* RepairTests.swift */,
 				4437269ADC4A1BDE79462983 /* ShareConnectionRecoveryTests.swift */,
 				8DE237258F644FF57F4734C1 /* StatusControlsTests.swift */,
@@ -426,7 +429,7 @@
 			mainGroup = 3D2FB6853B8C63FE18C9F290;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				08AB5A2E51005A4459ADE6AF /* XCRemoteSwiftPackageReference "AppUpdater" */,
+				0C8CA65493CCEF4767ABAFB5 /* XCRemoteSwiftPackageReference "app-updater" */,
 				0A11E49E758CABA193850C95 /* XCLocalSwiftPackageReference "Packages/FinderUtilitiesKit" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -498,6 +501,7 @@
 				9C04DAA6D923E407A116A683 /* HardeningTests.swift in Sources */,
 				86DDBE1EF4B24FB96E9B7B3B /* NewTweakTests.swift in Sources */,
 				448CF37AD4604CD8E4CC4E5C /* OvercastActionsTests.swift in Sources */,
+				53B550AAF69CFFF7A628D9CE /* PropertyTests.swift in Sources */,
 				78342B62466CCD9792D1DB96 /* RepairTests.swift in Sources */,
 				56A1877977FD5F2E0742F856 /* ShareConnectionRecoveryTests.swift in Sources */,
 				DD243C361A8CD4EA65A25F9B /* StatusControlsTests.swift in Sources */,
@@ -942,7 +946,7 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		08AB5A2E51005A4459ADE6AF /* XCRemoteSwiftPackageReference "AppUpdater" */ = {
+		0C8CA65493CCEF4767ABAFB5 /* XCRemoteSwiftPackageReference "app-updater" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/erikrole/app-updater.git";
 			requirement = {
@@ -959,7 +963,7 @@
 		};
 		6266F03DD52FC3E025D759DF /* AppUpdater */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 08AB5A2E51005A4459ADE6AF /* XCRemoteSwiftPackageReference "AppUpdater" */;
+			package = 0C8CA65493CCEF4767ABAFB5 /* XCRemoteSwiftPackageReference "app-updater" */;
 			productName = AppUpdater;
 		};
 		B685EB8D06C68C5C953F335C /* FinderUtilitiesKit */ = {

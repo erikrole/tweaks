@@ -61,9 +61,10 @@ enum CapsLockTweak {
 
     static func apply(defaults: UserDefaults = .standard) {
         withServices { services in
-            let current = Dictionary(uniqueKeysWithValues: services.map { service in
+            // Services without a registry ID all map to "0"; a duplicate key would trap.
+            let current = Dictionary(services.map { service in
                 (registryID(service), (IOHIDServiceClientCopyProperty(service, "CapsLockDelayOverride" as CFString) as? NSNumber)?.intValue)
-            })
+            }, uniquingKeysWith: { first, _ in first })
             apply(current: current, boot: bootSession(), defaults: defaults) { id, value in
                 guard let service = services.first(where: { registryID($0) == id }) else { return false }
                 return IOHIDServiceClientSetProperty(service, "CapsLockDelayOverride" as CFString, NSNumber(value: value))

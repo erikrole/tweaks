@@ -76,10 +76,15 @@ final class DownloadsWatcher {
     nonisolated static func removingAlarms(from ics: String) -> String {
         var output: [Substring] = []
         var depth = 0
-        // Split on any line break: invites use CRLF, which Swift treats as one Character,
-        // so splitting on "\n" alone would see a single line and strip nothing.
-        for line in ics.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        // Split on CR, LF and CRLF (one Swift Character), not Unicode line separators that
+        // can appear inside text. A folded continuation line starts with whitespace, so it
+        // is never a component boundary even if its text reads "BEGIN:VALARM".
+        for line in ics.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\r\n" || $0 == "\n" || $0 == "\r" }) {
+            guard line.first?.isWhitespace != true else {
+                if depth == 0 { output.append(line) }
+                continue
+            }
+            let trimmed = line.trimmingCharacters(in: .whitespaces).uppercased()
             if trimmed == "BEGIN:VALARM" { depth += 1; continue }
             if trimmed == "END:VALARM", depth > 0 { depth -= 1; continue }
             if depth == 0 { output.append(line) }

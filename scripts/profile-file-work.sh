@@ -12,4 +12,4 @@ TEST_RUNNER_TWEAKS_FILE_PROFILE=1 xcodebuild \
     tail -60 .build/validation/file-work-profile.log
     exit 1
   }
-rg 'FILE_PROFILE|Executed|TEST SUCCEEDED' .build/validation/file-work-profile.log
+grep -E 'FILE_PROFILE|Executed|TEST SUCCEEDED' .build/validation/file-work-profile.log

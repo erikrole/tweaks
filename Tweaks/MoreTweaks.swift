@@ -270,6 +270,11 @@ struct CPUSampler {
         RenderKeepAwake.renderers.contains { $0.matches(path) } || RenderProcesses.isRenderer(path)
     }
 
+    /// Must stay a superset of `shouldMeasure`: every renderer path contains one of these fragments.
+    static func mightBeRenderer(_ path: UnsafePointer<CChar>) -> Bool {
+        strstr(path, "/Adobe") != nil || strstr(path, "/aerender") != nil
+    }
+
     private static func readRenderProcesses() -> [Reading] {
         var pids = [pid_t](repeating: 0, count: 8192)
         let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
@@ -281,10 +286,7 @@ struct CPUSampler {
             // All supported renderer names contain one of these ASCII fragments.
             // Check the reusable C buffer first: ordinary processes need neither a
             // Swift path allocation nor four Unicode substring searches.
-            let possibleRenderer = path.withUnsafeBufferPointer {
-                strstr($0.baseAddress!, "/Adobe") != nil || strstr($0.baseAddress!, "/aerender") != nil
-            }
-            guard possibleRenderer else { continue }
+            guard path.withUnsafeBufferPointer({ mightBeRenderer($0.baseAddress!) }) else { continue }
             let executable = path.withUnsafeBytes {
                 String(decoding: $0.prefix(Int(length)).prefix { $0 != 0 }, as: UTF8.self)
             }
@@ -411,7 +413,7 @@ final class LinkCleaner {
             .fileURL, .rtf, .html, .init("public.rtf"), .init("public.html"),
         ]
         guard pasteboard.pasteboardItems?.count == 1, types.isDisjoint(with: skip),
-              let text = pasteboard.string(forType: .string), let cleaned = Self.clean(text) else {
+              let text = pasteboard.string(forType: .string), Self.clean(text) != nil else {
             if !automatic { status = "Copy one plain http or https link first. Protected and rich clipboard items are left alone." }
             return false
         }
@@ -419,7 +421,7 @@ final class LinkCleaner {
             if !automatic { status = "This site is excluded. The copied link is unchanged." }
             return false
         }
-        guard cleaned != text else {
+        guard let cleaned = Self.replacement(for: text) else {
             if !automatic { status = "This link has no tracking parameters to remove." }
             return false
         }
@@ -470,6 +472,13 @@ final class LinkCleaner {
         status = written ? "Restored the original copied link." : "macOS couldn't restore the original link."
         if written { onAction?("Restored the original copied link.") }
         return written
+    }
+
+    /// The cleaned link when cleaning removes a parameter, else nil. Surrounding
+    /// whitespace alone never counts as a change, so such a copy is left untouched.
+    static func replacement(for text: String) -> String? {
+        guard let cleaned = clean(text), cleaned != text.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        return cleaned
     }
 
     /// The link without tracking parameters, or nil if the text isn't a single http(s) link.

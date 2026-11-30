@@ -610,7 +610,9 @@ final class KeepAwake {
     static func countdown(until: Until, now: Date) -> String? {
         switch until {
         case let .date(end):
-            let minutes = max(0, Int(end.timeIntervalSince(now) / 60))
+            let remaining = end.timeIntervalSince(now) / 60
+            // Saved or computed dates are clamped before the integer conversion, which traps.
+            let minutes = remaining.isFinite ? Int(min(max(0, remaining), maximumLinkDuration / 60)) : 0
             return minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m"
         case let .done(job):
             return job.shortLabel
@@ -709,9 +711,22 @@ final class KeepAwake {
         }
     }
 
+    /// The longest duration a link may request. `Double` accepts "inf" and "1e300",
+    /// and an unbounded end date traps the countdown's integer conversion.
+    static let maximumLinkDuration: TimeInterval = 366 * 24 * 3600
+
     static func until(minutes: String?, hours: String?, time: String?, now: Date, calendar: Calendar = .current) -> Until? {
-        if let minutes = minutes.flatMap(Double.init), minutes > 0 { return .date(now.addingTimeInterval(minutes * 60)) }
-        if let hours = hours.flatMap(Double.init), hours > 0 { return .date(now.addingTimeInterval(hours * 3600)) }
+        func duration(_ value: String?, unit: TimeInterval) -> TimeInterval? {
+            guard let amount = value.flatMap(Double.init), amount.isFinite, amount > 0 else { return nil }
+            let seconds = amount * unit
+            return seconds <= maximumLinkDuration ? seconds : nil
+        }
+        if minutes.flatMap(Double.init).map({ $0 > 0 }) == true {
+            return duration(minutes, unit: 60).map { .date(now.addingTimeInterval($0)) }
+        }
+        if hours.flatMap(Double.init).map({ $0 > 0 }) == true {
+            return duration(hours, unit: 3600).map { .date(now.addingTimeInterval($0)) }
+        }
         if let time {
             let parts = time.split(separator: ":").compactMap { Int($0) }
             guard parts.count == 2, (0..<24).contains(parts[0]), (0..<60).contains(parts[1]),
