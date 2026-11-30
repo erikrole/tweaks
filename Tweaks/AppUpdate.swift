@@ -37,8 +37,8 @@ enum AppUpdate {
         return build.isEmpty ? "Tweaks \(short)" : "Tweaks \(short) (\(build))"
     }
 
-    static func attach(hostView: NSView?) {
-        updater.hostView = hostView
+    static func attach(hostWindow: NSWindow?) {
+        updater.hostWindow = hostWindow
         refreshMenuState(updater.state)
     }
 
@@ -64,7 +64,8 @@ enum AppUpdate {
         #if !DEBUG
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
               NSClassFromString("XCTestCase") == nil else { return }
-        updater.checkOnLaunch()
+        updater.markStartupReady()
+        updater.startAutomaticChecks()
         #endif
     }
 

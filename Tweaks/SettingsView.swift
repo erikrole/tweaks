@@ -104,7 +104,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         window.contentView = build()
-        AppUpdate.attach(hostView: window.contentView)
+        AppUpdate.attach(hostWindow: window)
         window.center()
         sync()
         fitStack(preparingToShow: true)
@@ -122,7 +122,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         recorders.values.forEach { $0.cancelRecording() }
         sidebar.onSelect = nil
         sidebar.onSearch = nil
-        AppUpdate.attach(hostView: nil)
+        AppUpdate.attach(hostWindow: nil)
         // Drop the scroll view before the controller goes. A tall document was being
         // redrawn on a display link even after the window had ordered out.
         scroll.documentView = nil
