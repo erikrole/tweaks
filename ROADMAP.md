@@ -8,11 +8,14 @@ Unreleased hardening and Settings polish:
 - `SleepEjector` groups mounted external volumes by physical disk/APFS container via `SafeEjectEngine.inventory()` before ejecting so multi-partition drives are never left half-mounted.
 - Settings adds a keyword search filter in the sidebar, refreshes Launch at Login on activation with an **Open Login Items…** button when approval is needed, and shows the current version, live update status/action button, and **Install updates on quit** toggle under General (`AppUpdater` pinned to `e40e410da1362a5fd4b88f5b479b34af9c530d5b`).
 - `ImageActions.show` reloads the Quick Image Actions window with new Finder selections whenever an export is not actively running.
-- Unreleased Away changes leave keyboard backlighting to macOS and retain recovery
-for pending keyboard brightness saved by older builds. With the screen saver set
-to Never, Away relies on its display-sleep hold and lets macOS track inactivity.
-[0.1.11](https://github.com/erikrole/Tweaks/releases/tag/v0.1.11) is published as
-the latest stable updater release, from source
+[0.1.12](https://github.com/erikrole/Tweaks/releases/tag/v0.1.12) (build 16) is the
+latest stable updater release, from source `f936418b126a845fc5f8cea7de7817af439b2842`. It adds video-aware Away,
+lock-screen display sleep, Keep Awake relaunch resume, launch-time `tweaks://`
+links, Settings search and update controls, and the fixes from the
+[2026-11-29 audit](docs/audit-2026-11-29.md). Live updater download from 0.1.11
+has not been exercised for this release.
+
+[0.1.11](https://github.com/erikrole/Tweaks/releases/tag/v0.1.11) was published from source
 `105d1c94bda92e016da80327364d90a58f69de13`. The arm64 ZIP is Developer ID-signed,
 notarized and stapled. The exact pinned updater selected the public release over
 0.1.10, downloaded it and passed its signature/version/Gatekeeper preparation in

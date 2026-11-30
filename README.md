@@ -194,11 +194,10 @@ they come back.
 
 ## Build and run
 
-[Tweaks 0.1.11](https://github.com/erikrole/Tweaks/releases/tag/v0.1.11), build 15,
-was published November 7, 2026 as the latest stable updater release. The Apple
+[Tweaks 0.1.12](https://github.com/erikrole/Tweaks/releases/tag/v0.1.12), build 16,
+was published November 29, 2026 as the latest stable updater release. The Apple
 Silicon ZIP is Developer ID-signed, notarized and stapled, from source
-`105d1c94bda92e016da80327364d90a58f69de13`. The existing updater's public download
-and verification path passed. See [release verification](docs/overcast-2026-11-07.md).
+`f936418b126a845fc5f8cea7de7817af439b2842`. See [releasing](docs/releasing.md).
 
 The local **Run** action uses `./script/build_and_run.sh --verify`: build a
 Developer ID-signed Release, preserve the installed copy under
@@ -318,4 +317,4 @@ AppUpdater checks [erikrole/Tweaks](https://github.com/erikrole/Tweaks/releases)
 
 `project.yml` pins the public [AppUpdater](https://github.com/erikrole/app-updater) package to `e40e410da1362a5fd4b88f5b479b34af9c530d5b`; rerun XcodeGen after changing the pin. Keep package resolution checked in. App and package targets require **macOS 27**. The host retains its save and busy checks during updater relaunch; no forced-exit fallback is configured.
 
-Published on November 7, 2026 as [Tweaks 0.1.11](https://github.com/erikrole/Tweaks/releases/tag/v0.1.11), build 15, from source `105d1c94bda92e016da80327364d90a58f69de13`. The Apple Silicon ZIP requires macOS 27 or later and is Developer ID signed, notarized, and stapled. A SHA-256 checksum is attached to the release.
+Published on November 29, 2026 as [Tweaks 0.1.12](https://github.com/erikrole/Tweaks/releases/tag/v0.1.12), build 16, from source `f936418b126a845fc5f8cea7de7817af439b2842`. The Apple Silicon ZIP requires macOS 27 or later and is Developer ID signed, notarized, and stapled. A SHA-256 checksum is attached to the release.

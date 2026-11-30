@@ -44,8 +44,8 @@ The script generates a Release archive, exports Developer ID-signed
 and writes:
 
 ```text
-.release/Tweaks-0.1.11-arm64.zip
-.release/Tweaks-0.1.11-arm64.zip.sha256
+.release/Tweaks-0.1.12-arm64.zip
+.release/Tweaks-0.1.12-arm64.zip.sha256
 ```
 
 ## GitHub release
@@ -64,8 +64,8 @@ Actions secrets:
 After the secrets are configured:
 
 ```sh
-git tag v0.1.11
-git push origin v0.1.11
+git tag v0.1.12
+git push origin v0.1.12
 ```
 
 The workflow verifies that the tag matches `MARKETING_VERSION`, builds and
@@ -103,3 +103,16 @@ and completed `UpdateInstaller.prepare` with the expected team, bundle ID,
 version and Gatekeeper checks. Its downloaded SHA matched the published ZIP.
 The destination was a new private temporary folder; no running app, user
 preferences, swap or relaunch was involved.
+
+## Release: 0.1.12 (build 16)
+
+Published November 29, 2026 as [latest stable](https://github.com/erikrole/Tweaks/releases/tag/v0.1.12),
+built locally with `release-macos.sh` from clean source `f936418b126a845fc5f8cea7de7817af439b2842`. This repository has no
+release workflow, so the "GitHub release" section above does not apply as written.
+
+- **Assets:** `Tweaks-0.1.12-arm64.zip` and its `.sha256`.
+- **ZIP SHA-256:** `df730c4721a86b2a51553aa3cc48adec1af42f1613dc34498a8abfa43ae997ab`. It matched after downloading from GitHub.
+- **Notarization:** Apple accepted submission `8c7fd49e-7445-4841-9639-fb25eb671936`.
+- **Fresh extraction:** passed deep/strict signing, stapler validation and Gatekeeper (`Notarized Developer ID`, Team `T26T3G8C7Q`). The bundle is 0.1.12 build 16, arm64, macOS 27+, with the source revision above.
+- **Tests on the release sources:** Debug and Release suites passed 226 tests (3 opt-in skips), and the package passed 20 tests.
+- **Not run:** a live AppUpdater download and prepare from 0.1.11, and local installation.
