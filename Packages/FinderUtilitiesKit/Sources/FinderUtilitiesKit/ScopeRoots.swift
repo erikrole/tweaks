@@ -7,8 +7,10 @@ public enum ScopeRoots {
     /// and each ~/Library/CloudStorage provider folder is added explicitly.
     public static func compute(mountPoints: [String], cloudStorageEntries: [String], home: String) -> [String] {
         var roots: Set<String> = ["/"]
-        for mp in mountPoints where mp.hasPrefix("/Volumes/") && mp.count > "/Volumes/".count {
-            roots.insert(trim(mp))
+        for mp in mountPoints {
+            // Trim first: "/Volumes//" would otherwise add /Volumes itself.
+            let root = trim(mp)
+            if root.hasPrefix("/Volumes/"), root.count > "/Volumes/".count { roots.insert(root) }
         }
         let cloud = home + "/Library/CloudStorage"
         for name in cloudStorageEntries where !name.hasPrefix(".") {
