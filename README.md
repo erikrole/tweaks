@@ -313,8 +313,8 @@ Tweaks is released under the MIT License.
 
 ## App updates
 
-AppUpdater checks [erikrole/Tweaks](https://github.com/erikrole/Tweaks/releases) for signed ZIP releases. Normal Release launches check automatically; tests and helper/command launches skip automatic checks. Use **Check for Updates…** in the Tweaks app menu or under **General → Updates** in Settings, where you can also toggle **Update automatically** and **Install updates on quit**.
+Sparkle checks [erikrole/Tweaks](https://github.com/erikrole/tweaks/releases) on normal launches and shows available updates in its own window. Use **Check for Updates…** in the app menu or under **General → Updates**.
 
-`project.yml` pins the public [AppUpdater](https://github.com/erikrole/app-updater) package to `e40e410da1362a5fd4b88f5b479b34af9c530d5b`; rerun XcodeGen after changing the pin. Keep package resolution checked in. App and package targets require **macOS 27**. The host retains its save and busy checks during updater relaunch; no forced-exit fallback is configured.
+**Install updates on quit** stays optional. With it enabled, a normal quit can prepare an offered update once Tweaks finishes its busy and restore checks. Logout, restart, and shutdown never start an update.
 
 Published on November 29, 2026 as [Tweaks 0.1.12](https://github.com/erikrole/Tweaks/releases/tag/v0.1.12), build 16, from source `f936418b126a845fc5f8cea7de7817af439b2842`. The Apple Silicon ZIP requires macOS 27 or later and is Developer ID signed, notarized, and stapled. A SHA-256 checksum is attached to the release.

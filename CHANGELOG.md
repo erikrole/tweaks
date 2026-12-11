@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.13
+
+- Tweaks shows available updates in Sparkle's update window.
+- Install on quit remains optional. Logout, restart, and shutdown do not start updates.
+
 ## Unreleased
 
 - Add a sidebar keyword filter in Settings, live update status/actions and an Install updates on quit option in General, and an Open Login Items button when login-item approval is needed.

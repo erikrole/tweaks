@@ -1,12 +1,21 @@
 {
-  "originHash" : "89c9fa1dcfb724508acd0d9dd68a1bb52e9c9c600db862555ae40e6286e29bb4",
+  "originHash" : "3c3a3c8d1efc918916e63736b000791ecd459f3ffe4cc15bb002777492a91e5e",
   "pins" : [
     {
       "identity" : "app-updater",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/erikrole/app-updater.git",
       "state" : {
-        "revision" : "e40e410da1362a5fd4b88f5b479b34af9c530d5b"
+        "revision" : "ca7111af40494faf098a489a5bef2c5d72ee2696"
+      }
+    },
+    {
+      "identity" : "sparkle",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/sparkle-project/Sparkle",
+      "state" : {
+        "revision" : "ab7d71291238df6e0492143b120c9b696a35f603",
+        "version" : "2.10.1"
       }
     }
   ],

@@ -14,7 +14,7 @@
 		0F19222B1C6FD40B28593148 /* SettingsMenus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57A0656FC89BC5C8BB066297 /* SettingsMenus.swift */; };
 		13E8DF7EB0B9E1613316984E /* MediaReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6529D5EF39EDC973E8F09C64 /* MediaReader.swift */; };
 		1508C2BE4F8895A18F783900 /* AudioActionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF9A66277A10A3BC8DB07E0B /* AudioActionsTests.swift */; };
-		1B640C0C290CAF710B6A3889 /* AppUpdater in Frameworks */ = {isa = PBXBuildFile; productRef = 6266F03DD52FC3E025D759DF /* AppUpdater */; };
+		1B640C0C290CAF710B6A3889 /* AppUpdaterSparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 4EFE66CB75096F615359ADDA /* AppUpdaterSparkle */; };
 		1C4B13BB318D832522BDB46B /* MoreTweaks.swift in Sources */ = {isa = PBXBuildFile; fileRef = E331E81854D32C0B5583B639 /* MoreTweaks.swift */; };
 		1DAA204BD278AAE2E4E1CDD1 /* EthernetHandoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE5DFADA5703E67A9940351B /* EthernetHandoffTests.swift */; };
 		2770CBE529C7FB11CF9E1013 /* KeepAwake.swift in Sources */ = {isa = PBXBuildFile; fileRef = A97347D2AD675A4B3B0CF966 /* KeepAwake.swift */; };
@@ -187,7 +187,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				1B640C0C290CAF710B6A3889 /* AppUpdater in Frameworks */,
+				1B640C0C290CAF710B6A3889 /* AppUpdaterSparkle in Frameworks */,
 				9CE5736504D005ECC0072B20 /* FinderUtilitiesKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -332,7 +332,7 @@
 			);
 			name = Tweaks;
 			packageProductDependencies = (
-				6266F03DD52FC3E025D759DF /* AppUpdater */,
+				4EFE66CB75096F615359ADDA /* AppUpdaterSparkle */,
 				B685EB8D06C68C5C953F335C /* FinderUtilitiesKit */,
 			);
 			productName = Tweaks;
@@ -614,7 +614,7 @@
 				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 16;
+				CURRENT_PROJECT_VERSION = 17;
 				DEVELOPMENT_TEAM = T26T3G8C7Q;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -623,10 +623,12 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.12;
+				MARKETING_VERSION = 0.1.13;
 				PRODUCT_BUNDLE_IDENTIFIER = com.erole.Tweaks;
 				PRODUCT_NAME = Tweaks;
 				SDKROOT = macosx;
+				SPARKLE_FEED_URL = "https://github.com/erikrole/tweaks/releases/latest/download/appcast.xml";
+				SPARKLE_PUBLIC_ED_KEY = "xqTo8RqqqsmWiULqu+mFk/D0Tbi4Vy51ff68KMTF63E=";
 			};
 			name = Debug;
 		};
@@ -803,7 +805,7 @@
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 16;
+				CURRENT_PROJECT_VERSION = 17;
 				DEVELOPMENT_TEAM = T26T3G8C7Q;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -813,7 +815,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.12;
+				MARKETING_VERSION = 0.1.13;
 				PRODUCT_BUNDLE_IDENTIFIER = com.erole.Tweaks.FinderSync;
 				PRODUCT_NAME = TweaksFinderSync;
 				SDKROOT = macosx;
@@ -848,7 +850,7 @@
 				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 16;
+				CURRENT_PROJECT_VERSION = 17;
 				DEVELOPMENT_TEAM = T26T3G8C7Q;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -857,10 +859,12 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.12;
+				MARKETING_VERSION = 0.1.13;
 				PRODUCT_BUNDLE_IDENTIFIER = com.erole.Tweaks;
 				PRODUCT_NAME = Tweaks;
 				SDKROOT = macosx;
+				SPARKLE_FEED_URL = "https://github.com/erikrole/tweaks/releases/latest/download/appcast.xml";
+				SPARKLE_PUBLIC_ED_KEY = "xqTo8RqqqsmWiULqu+mFk/D0Tbi4Vy51ff68KMTF63E=";
 			};
 			name = Release;
 		};
@@ -871,7 +875,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 16;
+				CURRENT_PROJECT_VERSION = 17;
 				DEVELOPMENT_TEAM = T26T3G8C7Q;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -881,7 +885,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.12;
+				MARKETING_VERSION = 0.1.13;
 				PRODUCT_BUNDLE_IDENTIFIER = com.erole.Tweaks.FinderSync;
 				PRODUCT_NAME = TweaksFinderSync;
 				SDKROOT = macosx;
@@ -951,7 +955,7 @@
 			repositoryURL = "https://github.com/erikrole/app-updater.git";
 			requirement = {
 				kind = revision;
-				revision = e40e410da1362a5fd4b88f5b479b34af9c530d5b;
+				revision = ca7111af40494faf098a489a5bef2c5d72ee2696;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -961,10 +965,10 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = FinderUtilitiesKit;
 		};
-		6266F03DD52FC3E025D759DF /* AppUpdater */ = {
+		4EFE66CB75096F615359ADDA /* AppUpdaterSparkle */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 0C8CA65493CCEF4767ABAFB5 /* XCRemoteSwiftPackageReference "app-updater" */;
-			productName = AppUpdater;
+			productName = AppUpdaterSparkle;
 		};
 		B685EB8D06C68C5C953F335C /* FinderUtilitiesKit */ = {
 			isa = XCSwiftPackageProductDependency;

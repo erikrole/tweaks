@@ -120,11 +120,6 @@ extension SettingsWindowController {
         openLoginItemsButton.isHidden = true
         content?.addArrangedSubview(openLoginItemsButton)
         addSection("Updates")
-        autoUpdateSwitch.state = (UserDefaults.standard.object(forKey: AppUpdate.autoUpdateKey) as? Bool ?? true) ? .on : .off
-        autoUpdateSwitch.target = self
-        autoUpdateSwitch.action = #selector(autoUpdateChanged(_:))
-        autoUpdateSwitch.setAccessibilityLabel("Update automatically")
-        content?.addArrangedSubview(labeledRow("Update automatically", trailing: autoUpdateSwitch))
         installOnQuitSwitch.state = UserDefaults.standard.bool(forKey: AppUpdate.installOnQuitKey) ? .on : .off
         installOnQuitSwitch.target = self
         installOnQuitSwitch.action = #selector(installOnQuitChanged(_:))
@@ -139,13 +134,6 @@ extension SettingsWindowController {
         updateActionButton.action = #selector(performUpdateAction)
         updateActionButton.setContentHuggingPriority(.required, for: .horizontal)
         content?.addArrangedSubview(labeledRowView(versionLabel, trailing: updateActionButton))
-        updateStatusLabel.font = .systemFont(ofSize: 11)
-        updateStatusLabel.textColor = .secondaryLabelColor
-        updateStatusLabel.lineBreakMode = .byWordWrapping
-        updateStatusLabel.maximumNumberOfLines = 0
-        updateStatusLabel.isHidden = true
-        measured.append((updateStatusLabel, 24))
-        content?.addArrangedSubview(updateStatusLabel)
         content?.addArrangedSubview(note("Closing this window leaves Tweaks running, with no Dock icon. Open it again from Finder or Spotlight."))
         content?.addArrangedSubview(button("Quit Tweaks", #selector(quitTweaks)))
     }

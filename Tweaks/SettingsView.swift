@@ -34,11 +34,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let finderLabel = NSTextField(labelWithString: "")
     let loginSwitch = NSSwitch()
     let openLoginItemsButton = NSButton()
-    let autoUpdateSwitch = NSSwitch()
     let installOnQuitSwitch = NSSwitch()
     let versionLabel = NSTextField(labelWithString: "")
     let updateActionButton = NSButton()
-    let updateStatusLabel = NSTextField(labelWithString: "")
     let loginError = NSTextField(labelWithString: "")
     var toggleRows: [Tweak: NSView] = [:]
     var recorderRows: [ShortcutAction: NSView] = [:]
@@ -104,7 +102,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         window.contentView = build()
-        AppUpdate.attach(hostView: window.contentView)
         window.center()
         sync()
         fitStack(preparingToShow: true)
@@ -122,7 +119,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         recorders.values.forEach { $0.cancelRecording() }
         sidebar.onSelect = nil
         sidebar.onSearch = nil
-        AppUpdate.attach(hostView: nil)
         // Drop the scroll view before the controller goes. A tall document was being
         // redrawn on a display link even after the window had ordered out.
         scroll.documentView = nil
@@ -381,14 +377,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
         openLoginItemsButton.isHidden = !launchAtLogin.requiresApproval
         versionLabel.stringValue = AppUpdate.currentVersionText
-        updateActionButton.title = AppUpdate.menuState.title
-        updateActionButton.isEnabled = !AppUpdate.isPreparing
-        if let statusText = AppUpdate.menuState.statusText, !statusText.isEmpty {
-            updateStatusLabel.stringValue = statusText
-            updateStatusLabel.isHidden = false
-        } else {
-            updateStatusLabel.isHidden = true
-        }
         fitStack()
     }
 
@@ -601,9 +589,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             _ = self.launchAtLogin.isEnabled
             _ = self.launchAtLogin.requiresApproval
             _ = self.launchAtLogin.errorMessage
-            _ = AppUpdate.menuState.title
-            _ = AppUpdate.menuState.availableVersion
-            _ = AppUpdate.menuState.statusText
             _ = self.settings.autoShares
             _ = self.settings.quitApps
             _ = self.tweaks.volumeLimits.devices
@@ -670,10 +655,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     @objc func tweakToggled(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, let tweak = Tweak(rawValue: id) else { return }
         settings.set(tweak, on: sender.state == .on)
-    }
-
-    @objc func autoUpdateChanged(_ sender: NSSwitch) {
-        UserDefaults.standard.set(sender.state == .on, forKey: AppUpdate.autoUpdateKey)
     }
 
     @objc func installOnQuitChanged(_ sender: NSSwitch) {

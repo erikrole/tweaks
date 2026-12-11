@@ -12,7 +12,7 @@ settings:
 packages:
   AppUpdater:
     url: https://github.com/erikrole/app-updater.git
-    revision: e40e410da1362a5fd4b88f5b479b34af9c530d5b
+    revision: ca7111af40494faf098a489a5bef2c5d72ee2696
   FinderUtilitiesKit:
     path: Packages/FinderUtilitiesKit
 targets:
@@ -23,6 +23,7 @@ targets:
       - Tweaks
     dependencies:
       - package: AppUpdater
+        product: AppUpdaterSparkle
       - package: FinderUtilitiesKit
       - target: TweaksFinderSync
         embed: true
@@ -30,12 +31,14 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.erole.Tweaks
         PRODUCT_NAME: Tweaks
-        MARKETING_VERSION: "0.1.12"
-        CURRENT_PROJECT_VERSION: "16"
+        MARKETING_VERSION: "0.1.13"
+        CURRENT_PROJECT_VERSION: "17"
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Tweaks/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        SPARKLE_FEED_URL: https://github.com/erikrole/tweaks/releases/latest/download/appcast.xml
+        SPARKLE_PUBLIC_ED_KEY: "xqTo8RqqqsmWiULqu+mFk/D0Tbi4Vy51ff68KMTF63E="
         DEVELOPMENT_TEAM: T26T3G8C7Q
       configs:
         Debug:
@@ -124,8 +127,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.erole.Tweaks.FinderSync
         PRODUCT_NAME: TweaksFinderSync
-        MARKETING_VERSION: "0.1.12"
-        CURRENT_PROJECT_VERSION: "16"
+        MARKETING_VERSION: "0.1.13"
+        CURRENT_PROJECT_VERSION: "17"
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: FinderSync/FinderSync.entitlements
         ENABLE_HARDENED_RUNTIME: YES

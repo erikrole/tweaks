@@ -141,7 +141,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard started else { return .terminateNow }
         let systemQuit = Self.isSystemQuit()
-        guard systemQuit || !AppUpdate.isPreparing else { return .terminateCancel }
         if !systemQuit, controller.overcastActions.isUploading {
             HUD.show("Wait for the Overcast upload to finish before quitting Tweaks.", symbol: "arrow.up.circle", duration: 4)
             return .terminateCancel
@@ -163,8 +162,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 HUD.show("Restoring Wi-Fi; Tweaks will keep running", symbol: "wifi.exclamationmark", duration: 4)
             }
             let allowTerminate = restored || systemQuit
-            if allowTerminate && !systemQuit && !AppUpdate.updater.isAwaitingRelaunch {
-                _ = AppUpdate.updater.applyOnQuitIfReady()
+            if allowTerminate && !systemQuit &&
+                UserDefaults.standard.bool(forKey: AppUpdate.installOnQuitKey) &&
+                AppUpdate.updater.prepareForApprovedQuit(completion: { ready in
+                    if !ready {
+                        Self.reallyQuit = false
+                        self.controller.apply(.preferEthernetForVPN)
+                    }
+                    sender.reply(toApplicationShouldTerminate: ready)
+                }) {
+                return
             }
             sender.reply(toApplicationShouldTerminate: allowTerminate)
         }
