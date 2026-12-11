@@ -195,7 +195,7 @@ they come back.
 ## Build and run
 
 [Tweaks 0.1.12](https://github.com/erikrole/Tweaks/releases/tag/v0.1.12), build 16,
-was published November 29, 2026 as the latest stable updater release. The Apple
+was published November 29, 2026 as the final classic updater release. The Apple
 Silicon ZIP is Developer ID-signed, notarized and stapled, from source
 `f936418b126a845fc5f8cea7de7817af439b2842`. See [releasing](docs/releasing.md).
 
@@ -316,5 +316,11 @@ Tweaks is released under the MIT License.
 Sparkle checks [erikrole/Tweaks](https://github.com/erikrole/tweaks/releases) on normal launches and shows available updates in its own window. Use **Check for Updates…** in the app menu or under **General → Updates**.
 
 **Install updates on quit** stays optional. With it enabled, a normal quit can prepare an offered update once Tweaks finishes its busy and restore checks. Logout, restart, and shutdown never start an update.
+
+[Tweaks 0.1.13 (17)](https://github.com/erikrole/tweaks/releases/tag/v0.1.13)
+shipped Sparkle on December 11, 2026. The installed classic 0.1.12 updated and
+relaunched from Applications; Finder Sync remained enabled on version 0.1.13.
+An isolated logout-reason quit left the previous build installed, and an
+approved ordinary quit installed the exact notarized candidate.
 
 Published on November 29, 2026 as [Tweaks 0.1.12](https://github.com/erikrole/Tweaks/releases/tag/v0.1.12), build 16, from source `f936418b126a845fc5f8cea7de7817af439b2842`. The Apple Silicon ZIP requires macOS 27 or later and is Developer ID signed, notarized, and stapled. A SHA-256 checksum is attached to the release.

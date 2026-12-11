@@ -9,7 +9,7 @@ Unreleased hardening and Settings polish:
 - Settings adds a keyword search filter in the sidebar, refreshes Launch at Login on activation with an **Open Login Items…** button when approval is needed, and shows the current version, live update status/action button, and **Install updates on quit** toggle under General (`AppUpdater` pinned to `e40e410da1362a5fd4b88f5b479b34af9c530d5b`).
 - `ImageActions.show` reloads the Quick Image Actions window with new Finder selections whenever an export is not actively running.
 [0.1.12](https://github.com/erikrole/Tweaks/releases/tag/v0.1.12) (build 16) is the
-latest stable updater release, from source `f936418b126a845fc5f8cea7de7817af439b2842`. It adds video-aware Away,
+final classic updater release, from source `f936418b126a845fc5f8cea7de7817af439b2842`. It adds video-aware Away,
 lock-screen display sleep, Keep Awake relaunch resume, launch-time `tweaks://`
 links, Settings search and update controls, and the fixes from the
 [2026-11-29 audit](docs/audit-2026-11-29.md). Live updater download from 0.1.11
