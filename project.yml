@@ -12,7 +12,7 @@ settings:
 packages:
   AppUpdater:
     url: https://github.com/erikrole/app-updater.git
-    revision: ca7111af40494faf098a489a5bef2c5d72ee2696
+    revision: a40254584983a15c9b98452361aabaad369df94d
   FinderUtilitiesKit:
     path: Packages/FinderUtilitiesKit
 targets:

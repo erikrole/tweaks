@@ -141,6 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard started else { return .terminateNow }
         let systemQuit = Self.isSystemQuit()
+        if !systemQuit, AppUpdate.updater.isPreparingForApprovedQuit { return .terminateCancel }
         if !systemQuit, controller.overcastActions.isUploading {
             HUD.show("Wait for the Overcast upload to finish before quitting Tweaks.", symbol: "arrow.up.circle", duration: 4)
             return .terminateCancel
