@@ -66,41 +66,65 @@ enum SafeEjectEngine {
 
     static func run(_ backend: Backend) -> [String] { outcomes(backend).map(\.message) }
 
-    static func outcomes(_ backend: Backend) -> [Outcome] {
-        do {
-            let drives = try backend.drives()
-            guard !drives.isEmpty else { return [.init(kind: .noDrives, message: "No eligible external drives are mounted.")] }
-            guard !backend.rendering() else { return [.init(kind: .kept, message: "A render engine is running. No drives were ejected.")] }
-            var report: [Outcome] = []
-            func kept(_ message: String) { report.append(.init(kind: .kept, message: message)) }
-            for drive in drives {
-                guard !backend.rendering() else { kept("Stopped: a render engine started."); break }
-                guard let fresh = try backend.drives().first(where: { $0.device == drive.device }), fresh == drive else {
-                    kept("\(drive.name): drive configuration changed; left connected.")
-                    continue
-                }
-                var blockers: [String] = []
-                var verified = true
-                for volume in drive.volumes {
-                    guard let users = backend.users(volume) else { verified = false; break }
-                    blockers.append(contentsOf: users)
-                }
-                guard verified else { kept("\(drive.name): couldn't verify open files; left connected."); continue }
-                guard blockers.isEmpty else {
-                    kept("\(drive.name): in use by \(Set(blockers).sorted().joined(separator: ", ")).")
-                    continue
-                }
-                guard !backend.rendering(), try backend.drives().first(where: { $0.device == drive.device }) == drive else {
-                    kept("\(drive.name): activity or drive configuration changed; left connected.")
-                    continue
-                }
-                do {
-                    try backend.eject(drive.device)
-                    report.append(.init(kind: .ejected, message: "Ejected \(drive.name)."))
-                } catch { kept("\(drive.name): \(error.localizedDescription)") }
+    static let outOfTime = "ran out of time before sleep; left connected."
+
+    /// Every inspected drive gets its own outcome. When a renderer appears, the
+    /// inventory fails or `expired` turns true, the drives not yet handled are kept
+    /// with that reason; earlier outcomes are never discarded. No eject starts after
+    /// `expired` turns true.
+    static func outcomes(_ backend: Backend, expired: () -> Bool = { false }, progress: EjectProgress? = nil) -> [Outcome] {
+        guard !expired() else { return [.init(kind: .uninspected, message: "Could not inspect drives: \(outOfTime)")] }
+        let drives: [EjectDrive]
+        do { drives = try backend.drives() } catch {
+            return [.init(kind: .uninspected, message: "Could not inspect drives: \(error.localizedDescription)")]
+        }
+        guard !drives.isEmpty else { return [.init(kind: .noDrives, message: "No eligible external drives are mounted.")] }
+        progress?.begin(drives)
+        var report: [Outcome] = []
+        func add(_ kind: Outcome.Kind, _ drive: EjectDrive, _ message: String) {
+            let outcome = Outcome(kind: kind, message: message)
+            report.append(outcome)
+            progress?.record(outcome, for: drive.device)
+        }
+        func keepRest(from index: Int, _ reason: String) {
+            for drive in drives[index...] { add(.kept, drive, "\(drive.name): \(reason)") }
+        }
+        /// nil when the inventory itself failed; the caller keeps every remaining drive.
+        func current(_ drive: EjectDrive, index: Int) -> EjectDrive?? {
+            do { return .some(try backend.drives().first(where: { $0.device == drive.device })) } catch {
+                keepRest(from: index, "couldn't re-check drives (\(error.localizedDescription)); left connected.")
+                return nil
             }
-            return report
-        } catch { return [.init(kind: .uninspected, message: "Could not inspect drives: \(error.localizedDescription)")] }
+        }
+        for (index, drive) in drives.enumerated() {
+            if expired() { keepRest(from: index, outOfTime); break }
+            if backend.rendering() {
+                keepRest(from: index, index == 0 ? "a render engine is running; left connected." : "a render engine started; left connected.")
+                break
+            }
+            guard let fresh = current(drive, index: index) else { break }
+            guard fresh == drive else { add(.kept, drive, "\(drive.name): drive configuration changed; left connected."); continue }
+            var blockers: [String] = []
+            var verified = true
+            for volume in drive.volumes {
+                guard let users = backend.users(volume) else { verified = false; break }
+                blockers.append(contentsOf: users)
+            }
+            guard verified else { add(.kept, drive, "\(drive.name): couldn't verify open files; left connected."); continue }
+            guard blockers.isEmpty else {
+                add(.kept, drive, "\(drive.name): in use by \(Set(blockers).sorted().joined(separator: ", ")).")
+                continue
+            }
+            if backend.rendering() { keepRest(from: index, "a render engine started; left connected."); break }
+            guard let again = current(drive, index: index) else { break }
+            guard again == drive else { add(.kept, drive, "\(drive.name): drive configuration changed; left connected."); continue }
+            if expired() { keepRest(from: index, outOfTime); break }
+            do {
+                try backend.eject(drive.device)
+                add(.ejected, drive, "Ejected \(drive.name).")
+            } catch { add(.kept, drive, "\(drive.name): \(error.localizedDescription)") }
+        }
+        return report
     }
 
     static let live = Backend(drives: SafeEjectEngine.inventory, users: { OpenFiles.usersOfVolume($0.path) },
@@ -189,6 +213,33 @@ enum SafeEjectEngine {
         guard result.status == 0 else {
             throw NSError(domain: "Tweaks.SafeEject", code: Int(result.status),
                           userInfo: [NSLocalizedDescriptionKey: String(decoding: result.output.prefix(2048), as: UTF8.self)])
+        }
+    }
+}
+
+/// What a bounded sleep-time eject has reported so far. The worker writes it; the main
+/// thread reads it after its deadline, whether or not the worker finished.
+final class EjectProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var drives: [EjectDrive]?
+    private var reported: [(device: String, outcome: SafeEjectEngine.Outcome)] = []
+    private var final: [SafeEjectEngine.Outcome]?
+
+    func begin(_ drives: [EjectDrive]) { lock.withLock { self.drives = drives } }
+    func record(_ outcome: SafeEjectEngine.Outcome, for device: String) { lock.withLock { reported.append((device, outcome)) } }
+    func finish(_ outcomes: [SafeEjectEngine.Outcome]) { lock.withLock { final = outcomes } }
+
+    /// The finished outcomes, or those so far plus a named "kept" outcome for every
+    /// drive not yet handled.
+    var outcomes: [SafeEjectEngine.Outcome] {
+        lock.withLock {
+            if let final { return final }
+            guard let drives else {
+                return [.init(kind: .uninspected, message: "Could not inspect drives: \(SafeEjectEngine.outOfTime)")]
+            }
+            let handled = Set(reported.map(\.device))
+            return reported.map(\.outcome) + drives.filter { !handled.contains($0.device) }
+                .map { .init(kind: .kept, message: "\($0.name): \(SafeEjectEngine.outOfTime)") }
         }
     }
 }

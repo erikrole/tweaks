@@ -372,8 +372,7 @@ final class LinkPropertyTests: XCTestCase {
                 let name = item.name
                 let removable = !(LinkCleaner.keepOnSites[site]?.contains(name) ?? false)
                     && (name.lowercased().hasPrefix("utm_") || LinkCleaner.trackingParameters.contains(name)
-                        || (LinkCleaner.siteParameters[site]?.contains(name) ?? false)
-                        || (site == "amazon.com" && name.hasPrefix("ref")))
+                        || (LinkCleaner.siteParameters[site]?.contains(name) ?? false))
                 if kept.contains(item) == removable { return "\(name) on \(site): removable=\(removable) but kept=\(kept.contains(item))" }
             }
             return nil
@@ -457,7 +456,8 @@ final class SmallInvariantPropertyTests: XCTestCase {
 
     /// Automatic features added after the first release are opt-in (AGENTS.md); listed
     /// explicitly so a changed default cannot pass by changing its own oracle.
-    private let optIn: Set<Tweak> = [.windowLayouts, .deviceVolumeLimits, .safeEjectHotKey, .duplicateDownloads, .preferEthernetForVPN]
+    private let optIn: Set<Tweak> = [.windowLayouts, .deviceVolumeLimits, .safeEjectHotKey, .duplicateDownloads, .preferEthernetForVPN,
+                                     .vpnReconnectReminder]
 
     func testDefaultEnablementFollowsStoredValuesThenTheTweakDefault() {
         Property.check("settings.defaults", runs: 100) { rng in

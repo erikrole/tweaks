@@ -32,7 +32,8 @@ enum Tweak: String, CaseIterable, Identifiable, Sendable {
 
     var defaultEnabled: Bool {
         switch self {
-        case .windowLayouts, .deviceVolumeLimits, .safeEjectHotKey, .duplicateDownloads, .preferEthernetForVPN: false
+        case .windowLayouts, .deviceVolumeLimits, .safeEjectHotKey, .duplicateDownloads, .preferEthernetForVPN,
+             .vpnReconnectReminder: false
         default: true
         }
     }

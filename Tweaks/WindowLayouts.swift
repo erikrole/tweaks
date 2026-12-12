@@ -20,6 +20,12 @@ struct LayoutDisplay: Codable, Equatable, Sendable {
         return CGRect(x: min(max(frame.minX, visible.minX), visible.maxX - width),
                       y: min(max(frame.minY, visible.minY), visible.maxY - height), width: width, height: height)
     }
+
+    /// A window is saved or moved only when it is known to be neither minimized nor full
+    /// screen. Unknown (a failed or timed-out read) leaves it alone.
+    static func canArrange(minimized: Bool?, fullScreen: Bool?) -> Bool {
+        minimized == false && fullScreen == false
+    }
 }
 
 struct SavedWindow: Codable, Equatable, Sendable {
@@ -189,8 +195,8 @@ private enum LayoutAccess {
                 if token.isCancelled || result.count >= 500 { return result }
                 AXUIElementSetMessagingTimeout(window, 0.15)
                 guard (AX.attribute(window, kAXSubroleAttribute) as String?) == kAXStandardWindowSubrole,
-                      (AX.attribute(window, kAXMinimizedAttribute) as Bool?) != true,
-                      (AX.attribute(window, "AXFullScreen") as Bool?) != true,
+                      LayoutDisplay.canArrange(minimized: AX.flag(window, kAXMinimizedAttribute),
+                                               fullScreen: AX.flag(window, "AXFullScreen")),
                       let id = SavedWindow.identity(identifier: AX.attribute(window, kAXIdentifierAttribute),
                                                     document: AX.attribute(window, kAXDocumentAttribute),
                                                     title: AX.attribute(window, kAXTitleAttribute)),

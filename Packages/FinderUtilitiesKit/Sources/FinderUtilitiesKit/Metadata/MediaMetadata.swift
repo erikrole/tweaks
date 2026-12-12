@@ -46,6 +46,9 @@ public protocol MetadataProvider: Sendable {
 
 public enum MetadataFailure: Error, Sendable, Equatable {
     case timedOut
+    /// A provider could not run at all (for example its bundle is missing or failed to
+    /// load). Unlike unsupported media, this is not a result: it must not be cached.
+    case providerUnavailable
 }
 
 /// Facts a media reader (possibly loaded later, in another bundle) can hand back.
@@ -89,6 +92,14 @@ public struct MediaFacts: Sendable, Equatable {
         bitDepth = Self.int(dictionary["bitDepth"])
         colorSpace = Self.text(dictionary["colorSpace"])
         dpi = Self.double(dictionary["dpi"])
+    }
+
+    /// `nil` means the reader never ran (provider failure) and throws, so
+    /// `MetadataService` reports it and reads again the next time it is asked. An empty
+    /// dictionary means the reader ran and the file has no media facts (unsupported).
+    public init(readerResult raw: [String: Any]?) throws {
+        guard let raw else { throw MetadataFailure.providerUnavailable }
+        self.init(dictionary: raw)
     }
 
     public func apply(to metadata: inout MediaMetadata) {

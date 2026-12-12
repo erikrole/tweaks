@@ -9,6 +9,8 @@ struct FeatureRuntime: Equatable, Sendable {
     var phase: Phase
     var message: String
     var finishingRecovery = false
+    /// Shown in Settings but kept out of Recent actions (a wait between retries).
+    var quiet = false
     var text: String { message.isEmpty ? phase.rawValue : "\(phase.rawValue) · \(message)" }
 
     static func resolve(enabled: Bool, pausedUntil: Date? = nil, needsAccess: Bool = false,
@@ -34,11 +36,12 @@ extension TweakController {
                 ? .init(phase: .waiting, message: "Choose a limit for an output device.")
                 : .init(phase: volumeLimits.statusPhase, message: volumeLimits.status)
         case .awakeWhileRendering:
-            runtime = renderAwake.holdingFor.map { .init(phase: .active, message: "Keeping awake for \($0).") }
-                ?? .init(phase: .ready, message: "Watching supported renderers.")
+            runtime = RenderKeepAwake.runtime(holdingFor: renderAwake.holdingFor, holdFailedFor: renderAwake.holdFailedFor)
         case .keepAwakeHotKey:
             // A session started from a link or Settings runs whatever the shortcut switch says.
-            if let session = keepAwake.session { return .init(phase: session.pausedOnBattery ? .paused : .active, message: keepAwake.statusLine) }
+            if let session = keepAwake.session {
+                return KeepAwake.runtime(for: session, holdFailed: keepAwake.holdFailed, statusLine: keepAwake.statusLine)
+            }
             runtime = shortcutStatus([.keepAwake, .keepAwakePanel, .screenOff])
         case .clearNotificationsHotKey: runtime = shortcutStatus([.clearNotifications])
         case .safeEjectHotKey: runtime = safeEject.busy ? .init(phase: .working, message: "Checking and ejecting idle drives.") : shortcutStatus([.safeEject])

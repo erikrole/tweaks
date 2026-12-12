@@ -17,17 +17,21 @@ final class DownloadsWatcher {
     private let folder: URL
     private let queue: DispatchQueue?
     private let fileIsOpen: @Sendable (String) -> Bool
+    private let inviteOpener: InviteOpener
     private var session: DownloadSession?
     private let activity = DownloadActivity()
+    private let publications = DownloadPublications()
     nonisolated static let settleTime: TimeInterval = 2
     nonisolated static let fantasticalBundleID = "com.flexibits.fantastical2.mac"
 
     init(folder: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Downloads"),
          queue: DispatchQueue? = nil,
-         fileIsOpen: @escaping @Sendable (String) -> Bool = OpenFiles.isOpen) {
+         fileIsOpen: @escaping @Sendable (String) -> Bool = OpenFiles.isOpen,
+         inviteOpener: InviteOpener = .fantastical) {
         self.folder = folder
         self.queue = queue
         self.fileIsOpen = fileIsOpen
+        self.inviteOpener = inviteOpener
     }
 
     /// Startup is asynchronous: watching begins after the existing-file snapshot.
@@ -46,7 +50,8 @@ final class DownloadsWatcher {
         // initial snapshot. Discovery and extraction use independent serial queues.
         let worker = DownloadSession(folder: folder,
                                      queue: queue ?? DispatchQueue(label: "com.erole.Tweaks.downloads.\(UUID().uuidString)", qos: .utility),
-                                     options: options, fileIsOpen: fileIsOpen, activity: activity, onDuplicate: onDuplicate, onAction: onAction)
+                                     options: options, fileIsOpen: fileIsOpen, activity: activity, publications: publications,
+                                     inviteOpener: inviteOpener, onDuplicate: onDuplicate, onAction: onAction)
         session = worker
         onStatus?(.init(phase: .working, message: "Preparing the Downloads watcher."))
         worker.start(onReady: { [weak self, weak worker] in
@@ -102,44 +107,59 @@ final class DownloadsWatcher {
                       },
                       shouldContinue: @escaping @Sendable () -> Bool = { true },
                       onDeferred: @escaping @Sendable () -> Void = {},
+                      publications: DownloadPublications? = nil,
                       onAction: @escaping @Sendable (String) -> Void = { _ in }) async {
         // Workspace interaction stays on the main actor; all archive I/O stays off it.
         guard shouldContinue() else { return }
         guard !archiveUtilityRunning() else { onDeferred(); return }
         try? await FileWork.run {
-            extractArchive(archive, expectedVersion: expectedVersion, shouldContinue: shouldContinue, onDeferred: onDeferred, onAction: onAction)
+            extractArchive(archive, expectedVersion: expectedVersion, shouldContinue: shouldContinue, onDeferred: onDeferred,
+                           publications: publications, onAction: onAction)
         }
     }
 
     nonisolated private static func extractArchive(_ archive: URL, expectedVersion: FileVersion?,
-                                                  shouldContinue: () -> Bool, onDeferred: () -> Void, onAction: (String) -> Void) {
+                                                  shouldContinue: () -> Bool, onDeferred: () -> Void,
+                                                  publications: DownloadPublications?, onAction: (String) -> Void) {
         dispatchPrecondition(condition: .notOnQueue(.main))
         guard shouldContinue() else { return }
         guard let version = expectedVersion ?? FileVersion.read(archive),
               version.matches(archive), !OpenFiles.isOpen(archive.path), version.matches(archive)
         else { onDeferred(); return }
+        let name = archive.lastPathComponent
+        // The archive stays in Downloads and is not retried automatically, so say why.
+        func failed(_ reason: String) { onAction("Could not unzip \(name): \(reason) The archive was kept.") }
         let folder = archive.deletingLastPathComponent()
         let staging = FileManager.default.temporaryDirectory.appending(path: "tweaks-unzip-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: staging) }
         do { try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true) }
-        catch { return }
-        guard let extraction = FileWork.runProcess("/usr/bin/ditto", ["-x", "-k", archive.path, staging.path], timeout: 120),
-              extraction.status == 0, shouldContinue() else { return }
+        catch { failed("a temporary folder could not be created."); return }
+        let extraction = FileWork.runProcess("/usr/bin/ditto", ["-x", "-k", archive.path, staging.path], timeout: 120)
+        guard shouldContinue() else { return }
         guard version.matches(archive) else { onDeferred(); return }
+        guard let extraction else { failed("extraction failed to start or took longer than 2 minutes."); return }
+        guard extraction.status == 0 else { failed("it is damaged or not a supported ZIP archive."); return }
 
         // Refuse unreadable trees and links escaping the extraction root.
-        guard !containsEscapingSymlink(in: staging) else { return }
+        guard !containsEscapingSymlink(in: staging) else { failed("it contains a link that points outside the archive."); return }
         try? FileManager.default.removeItem(at: staging.appending(path: "__MACOSX"))
         try? FileManager.default.removeItem(at: staging.appending(path: ".DS_Store"))
-        guard let items = try? FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil),
-              !items.isEmpty, shouldContinue()
-        else { return }
+        guard let items = try? FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)
+        else { failed("the extracted files could not be read."); return }
+        guard !items.isEmpty else { failed("it is empty."); return }
+        guard shouldContinue() else { return }
         // Reopened while extracting: timestamps may not show it, so ask again before publishing.
         guard version.matches(archive), !OpenFiles.isOpen(archive.path) else { onDeferred(); return }
         do {
             // Once the move starts, finish this transaction even if settings change.
             if items.count == 1 {
-                try FileManager.default.moveItem(at: items[0], to: uniqueURL(for: items[0].lastPathComponent, in: folder))
+                // Register the output before it appears, so the watcher never treats it as a
+                // new download (renaming, importing or extracting it again).
+                let destination = uniqueURL(for: items[0].lastPathComponent, in: folder)
+                publications?.willPublish(destination.lastPathComponent)
+                do { try FileManager.default.moveItem(at: items[0], to: destination) }
+                catch { publications?.forget(destination.lastPathComponent); throw error }
+                publications?.didPublish(destination.lastPathComponent, as: FileVersion.read(destination))
             } else {
                 try FileManager.default.moveItem(at: staging, to: uniqueURL(for: archive.deletingPathExtension().lastPathComponent, in: folder))
             }
@@ -228,6 +248,43 @@ private final class DownloadActivity: @unchecked Sendable {
     func end() { lock.withLock { count -= 1 } }
 }
 
+/// Files Tweaks itself puts into Downloads (an archive's single extracted item). Shared by
+/// current and later sessions so the output is never handled as a new download. A name is
+/// registered before the item appears; afterwards only that same file is excluded.
+final class DownloadPublications: @unchecked Sendable {
+    enum State { case none, publishing, published(FileVersion?) }
+    private let lock = NSLock()
+    private var entries: [String: FileVersion?] = [:]
+    private var pending: Set<String> = []
+
+    func willPublish(_ name: String) { lock.withLock { _ = pending.insert(name); entries[name] = nil } }
+    func didPublish(_ name: String, as version: FileVersion?) {
+        lock.withLock { pending.remove(name); entries[name] = .some(version) }
+    }
+    func forget(_ name: String) { lock.withLock { pending.remove(name); entries[name] = nil } }
+    func state(of name: String) -> State {
+        lock.withLock {
+            if pending.contains(name) { return .publishing }
+            if let entry = entries[name] { return .published(entry) }
+            return .none
+        }
+    }
+}
+
+/// How a calendar invite is opened. Tests inject this; the app uses Fantastical.
+struct InviteOpener: Sendable {
+    var application: @MainActor @Sendable () -> URL?
+    var open: @MainActor @Sendable (_ file: URL, _ application: URL, _ completion: @escaping @Sendable ((any Error)?) -> Void) -> Void
+
+    static let fantastical = InviteOpener(
+        application: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: DownloadsWatcher.fantasticalBundleID) },
+        open: { file, application, completion in
+            NSWorkspace.shared.open([file], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+                completion(error)
+            }
+        })
+}
+
 /// Mutable directory state is confined to `queue`. Only options/cancellation cross
 /// queues, protected by `lock`; no filesystem operation runs while that lock is held.
 private final class DownloadSession: @unchecked Sendable {
@@ -247,6 +304,8 @@ private final class DownloadSession: @unchecked Sendable {
     private var configuration: Options?
     private var ready = false
     private let activity: DownloadActivity
+    private let publications: DownloadPublications
+    private let opener: InviteOpener
     private var source: DispatchSourceFileSystemObject?
     private var pendingScan: DispatchWorkItem?
     private var seen: Set<String> = []
@@ -255,9 +314,13 @@ private final class DownloadSession: @unchecked Sendable {
     init(folder: URL, queue: DispatchQueue, options: Options,
          fileIsOpen: @escaping @Sendable (String) -> Bool,
          activity: DownloadActivity,
+         publications: DownloadPublications,
+         inviteOpener: InviteOpener,
          onDuplicate: (@MainActor @Sendable (DuplicateMatch) -> Void)?,
          onAction: (@MainActor @Sendable (String) -> Void)?) {
         self.activity = activity
+        self.publications = publications
+        self.opener = inviteOpener
         self.onDuplicate = onDuplicate
         self.onAction = onAction
         self.folder = folder
@@ -340,6 +403,17 @@ private final class DownloadSession: @unchecked Sendable {
             guard options != nil else { return }
             guard DownloadsWatcher.isFinishedDownload(named: name) else { continue }
             let url = folder.appendingPathComponent(name, isDirectory: false)
+            switch publications.state(of: name) {
+            case .publishing:
+                needsAnotherScan = true
+                continue
+            case .published(let output):
+                // Tweaks' own extracted output is not a download. A different file that
+                // later takes the name is handled normally.
+                publications.forget(name)
+                if let output, output.identifies(url) { seen.insert(name); continue }
+            case .none: break
+            }
             guard let values = try? url.resourceValues(forKeys: [
                 .isDirectoryKey, .isHiddenKey,
             ]), values.isHidden != true, values.isDirectory != true,
@@ -392,46 +466,85 @@ private final class DownloadSession: @unchecked Sendable {
                 await DownloadsWatcher.unzip(archive, expectedVersion: currentVersion,
                                              shouldContinue: { self.options?.archives == true },
                                              onDeferred: { self.retryArchive(archive) },
+                                             publications: self.publications,
                                              onAction: { self.report($0) })
             }
         }
     }
 
-    private func retryArchive(_ archive: URL) {
+    private func retryArchive(_ archive: URL) { settleAgain(archive) { $0.archives } }
+
+    /// A changed or reopened source must settle again; do not forget it permanently
+    /// just because it changed while queued or the extraction queue was busy.
+    private func settleAgain(_ url: URL, while wanted: @escaping @Sendable (Options) -> Bool) {
         queue.async {
-            guard self.options?.archives == true else { return }
-            // A changed or reopened source must settle again; do not forget it
-            // permanently just because the extraction queue was busy.
-            self.seen.remove(archive.lastPathComponent)
-            self.candidates[archive.lastPathComponent] = nil
+            guard let options = self.options, wanted(options) else { return }
+            self.seen.remove(url.lastPathComponent)
+            self.candidates[url.lastPathComponent] = nil
             self.scheduleScan()
         }
     }
 
     private func prepareInvite(_ original: URL, version: FileVersion) {
-        guard version.matches(original), let text = try? String(contentsOf: original, encoding: .utf8),
-              version.matches(original) else { return }
+        let name = original.lastPathComponent
+        let opener = opener
+        beginWork()
+        // Workspace lookups stay on the main actor; file reads stay on this queue.
+        Task { @MainActor in
+            guard self.options?.invites == true else { self.endWork(); return }
+            guard let application = opener.application() else {
+                self.report("Could not open \(name): Fantastical isn\u{2019}t installed. The invite was left in Downloads.")
+                self.endWork()
+                return
+            }
+            self.queue.async { self.openInvite(original, version: version, with: application) }
+        }
+    }
+
+    private func openInvite(_ original: URL, version: FileVersion, with application: URL) {
+        let name = original.lastPathComponent
+        let opener = opener
+        guard options?.invites == true else { endWork(); return }
+        func changed() { settleAgain(original) { $0.invites }; endWork() }
+        func failed(_ reason: String) {
+            report("Could not open \(name): \(reason) The invite was left in Downloads.")
+            endWork()
+        }
+        guard version.matches(original) else { return changed() }
+        let text: String
+        do { text = try String(contentsOf: original, encoding: .utf8) } catch {
+            return version.matches(original) ? failed("it isn\u{2019}t a readable text calendar file.") : changed()
+        }
         let directory = FileManager.default.temporaryDirectory.appending(path: "tweaks-invite-\(UUID().uuidString)")
-        let copy = directory.appending(path: original.lastPathComponent)
+        let copy = directory.appending(path: name)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try DownloadsWatcher.removingAlarms(from: text).write(to: copy, atomically: true, encoding: .utf8)
         } catch {
             try? FileManager.default.removeItem(at: directory)
-            return
+            return failed("a temporary copy could not be made.")
         }
-        beginWork()
         // The unique directory prevents simultaneous same-named invites from colliding.
         queue.asyncAfter(deadline: .now() + 60) { try? FileManager.default.removeItem(at: directory) }
+        // Never open a copy of contents that changed while it was being prepared.
+        guard version.matches(original) else { return changed() }
         Task { @MainActor in
-            guard self.options?.invites == true,
-                  let fantastical = NSWorkspace.shared.urlForApplication(withBundleIdentifier: DownloadsWatcher.fantasticalBundleID)
-            else { self.endWork(); return }
-            NSWorkspace.shared.open([copy], withApplicationAt: fantastical, configuration: NSWorkspace.OpenConfiguration()) { _, error in
-                guard error == nil else { self.endWork(); return }
+            guard self.options?.invites == true else { self.endWork(); return }
+            opener.open(copy, application) { error in
+                guard error == nil else {
+                    self.report("Could not open \(name): Fantastical didn\u{2019}t open it. The invite was left in Downloads.")
+                    self.endWork()
+                    return
+                }
                 self.queue.async {
                     defer { self.endWork() }
-                    guard self.options?.invites == true, version.matches(original) else { return }
+                    guard self.options?.invites == true else { return }
+                    guard version.matches(original) else {
+                        // Keep the changed original and open its new contents once it settles.
+                        self.report("\(name) changed as it opened. It was left in Downloads and will open again once it settles.")
+                        self.settleAgain(original) { $0.invites }
+                        return
+                    }
                     do {
                         try FileManager.default.trashItem(at: original, resultingItemURL: nil)
                         self.report("Opened \(original.lastPathComponent) in Fantastical without alarms; original moved to the Trash.")

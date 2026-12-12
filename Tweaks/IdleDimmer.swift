@@ -12,11 +12,13 @@ import IOKit.pwr_mgt
 /// Safety rules: every level is saved (and persisted) before it is changed; a saved level
 /// is only dropped once it has really been put back; the dimmer pauses for the lock
 /// screen, fast user switching and sleep; and the user's own brightness change wins.
+/// `KeepAwake` owns the lock and sleep state and pushes it here, so the two never disagree.
 @MainActor
 final class IdleDimmer {
     private(set) var isActive = false
     private(set) var isDimmed = false
     /// Locked, switched away from, or asleep: no dimming, no activity declarations.
+    /// Set only by `KeepAwake` (`start(paused:)` and `setPaused`).
     private(set) var isPaused = false
 
     private var monitors: [Any] = []
@@ -57,10 +59,12 @@ final class IdleDimmer {
 
     // MARK: - Lifecycle
 
-    func start(dimNow: Bool = false) {
+    /// `paused` is the current lock/sleep state from `KeepAwake`: a dimmer started (or
+    /// resumed after a relaunch) at the lock screen declares no activity and doesn't dim.
+    func start(paused: Bool, dimNow: Bool = false) {
         if !isActive {
             isActive = true
-            isPaused = false
+            isPaused = paused
             lastInput = Date()
             watchInput()
             watchSession()
@@ -70,7 +74,9 @@ final class IdleDimmer {
             timer.tolerance = 5
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
-            updateActivityAssertion()
+            if !paused { updateActivityAssertion() }
+        } else {
+            setPaused(paused)
         }
         if dimNow {
             // Let the panel or pill fade first, and don't count the key that asked for it.
@@ -95,18 +101,17 @@ final class IdleDimmer {
     }
 
     /// Lock screen, fast user switch or sleep: put everything back and stand down.
-    private func pause() {
-        guard isActive, !isPaused else { return }
-        isPaused = true
-        undim()
-        releaseActivity()
-    }
-
-    private func resume() {
-        guard isActive, isPaused else { return }
-        isPaused = false
-        lastInput = Date()
-        updateActivityAssertion()
+    /// Unlocked and awake again: count from now and declare activity again.
+    func setPaused(_ paused: Bool) {
+        guard isActive, paused != isPaused else { return }
+        isPaused = paused
+        if paused {
+            undim()
+            releaseActivity()
+        } else {
+            lastInput = Date()
+            updateActivityAssertion()
+        }
     }
 
     // MARK: - Idle
@@ -212,25 +217,17 @@ final class IdleDimmer {
         }) { monitors.append(global) }
     }
 
+    /// Lock, user-switch, sleep and wake arrive through `KeepAwake` (`setPaused`).
     private func watchSession() {
-        let workspace = NSWorkspace.shared.notificationCenter
-        let distributed = DistributedNotificationCenter.default()
-        func observe(_ center: NotificationCenter, _ name: Notification.Name, _ action: @escaping @MainActor (IdleDimmer) -> Void) {
-            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { if let self { action(self) } }
+        let token = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                                           object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.retryPendingRestores()
+                if self.isDimmed { self.reapplyDim() }
             }
-            observers.append((center, token))
         }
-        observe(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.pause() }
-        observe(distributed, Notification.Name("com.apple.screenIsUnlocked")) { $0.resume() }
-        observe(workspace, NSWorkspace.sessionDidResignActiveNotification) { $0.pause() }
-        observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { $0.resume() }
-        observe(workspace, NSWorkspace.willSleepNotification) { $0.pause() }
-        observe(workspace, NSWorkspace.didWakeNotification) { $0.resume() }
-        observe(NotificationCenter.default, NSApplication.didChangeScreenParametersNotification) { dimmer in
-            dimmer.retryPendingRestores()
-            if dimmer.isDimmed { dimmer.reapplyDim() }
-        }
+        observers.append((NotificationCenter.default, token))
     }
 
     private func inputArrived() {

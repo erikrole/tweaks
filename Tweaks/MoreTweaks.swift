@@ -13,10 +13,17 @@ import UserNotifications
 final class SleepEjector {
     private var sleepObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
-    private var outcomes: [SafeEjectEngine.Outcome] = []
+    private var progress: EjectProgress?
     private let backend: SafeEjectEngine.Backend
+    private let queue = DispatchQueue(label: "Tweaks.sleep-eject", qos: .userInitiated)
+    /// One deadline for the whole sleep preparation. AppKit acknowledges the sleep when
+    /// the observer returns, so the work must finish (or give up) before that.
+    static let sleepBudget: TimeInterval = 12
 
     init(backend: SafeEjectEngine.Backend = SafeEjectEngine.live) { self.backend = backend }
+
+    /// What the last sleep preparation reported, including drives it ran out of time for.
+    var outcomes: [SafeEjectEngine.Outcome] { progress?.outcomes ?? [] }
 
     func start() {
         guard sleepObserver == nil else { return }
@@ -56,8 +63,21 @@ final class SleepEjector {
 
     /// Drives the engine could not map are never ejected by a looser rule: an unknown
     /// layout can hide a busy sibling volume.
-    func ejectAll() {
-        outcomes = SafeEjectEngine.outcomes(backend)
+    /// Runs on a worker so the main thread waits at most `budget`, however slow a process
+    /// scan, inventory or eject is. It must stay synchronous: the Mac may sleep as soon as
+    /// this returns. After the deadline no further eject starts (fail closed); an eject
+    /// already under way finishes normally and is reported after wake.
+    func ejectAll(budget: TimeInterval = SleepEjector.sleepBudget) {
+        let progress = EjectProgress()
+        self.progress = progress
+        let backend = backend
+        let deadline = DispatchTime.now() + budget
+        let done = DispatchSemaphore(value: 0)
+        queue.async {
+            progress.finish(SafeEjectEngine.outcomes(backend, expired: { DispatchTime.now() >= deadline }, progress: progress))
+            done.signal()
+        }
+        _ = done.wait(timeout: deadline)
     }
 
     /// What to say after wake, or nil when nothing eligible stayed connected.
@@ -76,7 +96,7 @@ final class SleepEjector {
     }
 
     private func reportFailures() {
-        defer { outcomes = [] }
+        defer { progress = nil }
         guard let notice = Self.wakeNotice(for: outcomes, externalDrivesMounted: { !Self.externalDrives().isEmpty }) else { return }
         Notifier.post(title: notice.title, body: notice.body)
     }
@@ -117,6 +137,35 @@ final class RenderKeepAwake {
     private var assertion: IOPMAssertionID = 0
     private var lastBusy: Date?
     private(set) var holdingFor: String?
+    /// The renderer macOS refused a sleep hold for. Each check retries once, so the
+    /// retry is bounded by the poll interval.
+    private(set) var holdFailedFor: String?
+    @ObservationIgnored private let createAssertion: (String) -> IOPMAssertionID?
+    @ObservationIgnored private let releaseAssertion: (IOPMAssertionID) -> Void
+
+    init(createAssertion: @escaping (String) -> IOPMAssertionID? = RenderKeepAwake.createSleepHold,
+         releaseAssertion: @escaping (IOPMAssertionID) -> Void = { _ = IOPMAssertionRelease($0) }) {
+        self.createAssertion = createAssertion
+        self.releaseAssertion = releaseAssertion
+    }
+
+    nonisolated static func createSleepHold(_ name: String) -> IOPMAssertionID? {
+        var id: IOPMAssertionID = 0
+        let reason = "Rendering in \(name)" as CFString
+        guard IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleSystemSleep as CFString,
+                                          IOPMAssertionLevel(kIOPMAssertionLevelOn), reason, &id) == kIOReturnSuccess,
+              id != 0 else { return nil }
+        return id
+    }
+
+    /// Feature status: a refused hold is Blocked, never Ready.
+    nonisolated static func runtime(holdingFor: String?, holdFailedFor: String?) -> FeatureRuntime {
+        if let holdingFor { return .init(phase: .active, message: "Keeping awake for \(holdingFor).") }
+        if let holdFailedFor {
+            return .init(phase: .blocked, message: "macOS refused to keep the Mac awake for \(holdFailedFor). Retrying while it renders.")
+        }
+        return .init(phase: .ready, message: "Watching supported renderers.")
+    }
 
     func start() {
         guard launchObserver == nil else { return }
@@ -192,24 +241,27 @@ final class RenderKeepAwake {
         return nil
     }
 
-    private func hold(for name: String) {
+    func hold(for name: String) {
         guard assertion == 0 else {
             holdingFor = name
             return
         }
-        let reason = "Rendering in \(name)" as CFString
-        if IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleSystemSleep as CFString,
-                                       IOPMAssertionLevel(kIOPMAssertionLevelOn), reason, &assertion) == kIOReturnSuccess {
+        if let id = createAssertion(name) {
+            assertion = id
             holdingFor = name
+            holdFailedFor = nil
         } else {
             assertion = 0
+            holdingFor = nil
+            holdFailedFor = name
         }
     }
 
-    private func release() {
-        if assertion != 0 { IOPMAssertionRelease(assertion) }
+    func release() {
+        if assertion != 0 { releaseAssertion(assertion) }
         assertion = 0
         holdingFor = nil
+        holdFailedFor = nil
     }
 }
 
@@ -337,7 +389,15 @@ final class LinkCleaner {
     }
 
     func isExcluded(_ host: String) -> Bool {
-        excludedHosts.contains { host.lowercased() == $0.lowercased() || host.lowercased().hasSuffix("." + $0.lowercased()) }
+        // "example.com." is the same site as "example.com".
+        let host = Self.normalizedHost(host)
+        return excludedHosts.contains { host == $0.lowercased() || host.hasSuffix("." + $0.lowercased()) }
+    }
+
+    static func normalizedHost(_ host: String) -> String {
+        var host = host.lowercased()
+        while host.hasSuffix(".") { host.removeLast() }
+        return host
     }
 
     static let trackingParameters: Set<String> = [
@@ -350,7 +410,8 @@ final class LinkCleaner {
         "x.com": ["s", "t"], "twitter.com": ["s", "t"],
         "instagram.com": ["utm_source", "img_index"],
         "linkedin.com": ["trackingId", "refId", "lipi", "midToken", "midSig", "trk"],
-        "amazon.com": ["ref_", "pf_rd_r", "pf_rd_p", "pd_rd_r", "pd_rd_w", "pd_rd_wg", "content-id", "psc"],
+        // Only Amazon's documented referral keys; other "ref…" names (refinements) filter results.
+        "amazon.com": ["ref", "ref_", "pf_rd_r", "pf_rd_p", "pd_rd_r", "pd_rd_w", "pd_rd_wg", "content-id", "psc"],
         "youtube.com": ["si", "feature", "pp"], "youtu.be": ["si", "feature"],
         "spotify.com": ["si"],
     ]
@@ -415,8 +476,10 @@ final class LinkCleaner {
             if !automatic { status = "This link has no tracking parameters to remove." }
             return false
         }
-        let original = pasteboard.pasteboardItems?.map { item in
-            Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type, $0) } })
+        // Restore needs every advertised format. If one can't be read, clearing would lose it.
+        guard let original = Self.completeSnapshot(of: pasteboard.pasteboardItems ?? []) else {
+            status = "The copy includes a format Tweaks can't read, so the link was left unchanged."
+            return false
         }
         guard pasteboard.changeCount == observed else { return false }
         let item = NSPasteboardItem()
@@ -429,7 +492,7 @@ final class LinkCleaner {
             originalItems = nil
             cleanedChangeCount = nil
             // Clearing emptied the clipboard. If nothing newer arrived, the copy must not be lost.
-            let putBack = pasteboard.changeCount == owned && original.map { writeItems(pasteboard, Self.items(from: $0)) } == true
+            let putBack = pasteboard.changeCount == owned && writeItems(pasteboard, Self.items(from: original))
             // The put-back copy is the one already judged; don't retry it every poll.
             if putBack { lastChangeCount = owned }
             status = putBack ? "macOS couldn't write the cleaned link. The copied link is unchanged."
@@ -485,6 +548,20 @@ final class LinkCleaner {
         return false
     }
 
+    /// Every advertised type's data for each item, or nil when any of it can't be read.
+    static func completeSnapshot(of items: [NSPasteboardItem]) -> [[NSPasteboard.PasteboardType: Data]]? {
+        var snapshot: [[NSPasteboard.PasteboardType: Data]] = []
+        for item in items {
+            var values: [NSPasteboard.PasteboardType: Data] = [:]
+            for type in item.types {
+                guard let data = item.data(forType: type) else { return nil }
+                values[type] = data
+            }
+            snapshot.append(values)
+        }
+        return snapshot
+    }
+
     private static func items(from saved: [[NSPasteboard.PasteboardType: Data]]) -> [NSPasteboardItem] {
         saved.map { values in
             let item = NSPasteboardItem()
@@ -518,7 +595,6 @@ final class LinkCleaner {
             if keep.contains(name) { return true }
             if name.lowercased().hasPrefix("utm_") { return false }
             if trackingParameters.contains(name) || extra.contains(name) { return false }
-            if site == "amazon.com" && name.hasPrefix("ref") { return false }
             return true
         }
         guard filtered.count != items.count else { return trimmed }
@@ -526,10 +602,23 @@ final class LinkCleaner {
         return components.string
     }
 
+    /// Amazon storefronts whose links share Amazon's parameter rules. A host only counts
+    /// when it is one of these or a subdomain, never merely because a label says "amazon".
+    static let amazonDomains: Set<String> = [
+        "amazon.com", "amazon.ca", "amazon.com.mx", "amazon.com.br", "amazon.co.uk", "amazon.de", "amazon.fr",
+        "amazon.it", "amazon.es", "amazon.nl", "amazon.se", "amazon.pl", "amazon.com.be", "amazon.com.tr",
+        "amazon.ae", "amazon.sa", "amazon.eg", "amazon.in", "amazon.co.jp", "amazon.sg", "amazon.com.au",
+    ]
+
     /// "www.youtube.com" → "youtube.com", "smile.amazon.co.uk" → "amazon.com" family.
     static func siteKey(for host: String) -> String {
+        let host = normalizedHost(host)
         let parts = host.split(separator: ".")
-        if parts.contains("amazon") { return "amazon.com" }
+        // A storefront is the last two or three labels ("amazon.de", "amazon.co.uk").
+        // The label check first keeps ordinary hosts free of extra string building.
+        if parts.contains("amazon") { for count in [2, 3] where parts.count >= count {
+            if amazonDomains.contains(parts.suffix(count).joined(separator: ".")) { return "amazon.com" }
+        } }
         guard parts.count >= 2 else { return host }
         return parts.suffix(2).joined(separator: ".")
     }
@@ -675,14 +764,66 @@ final class LastWindowQuitter {
 // MARK: - Notifications
 
 enum Notifier {
+    /// Receives delivery problems for the Activity log. Set by the app delegate.
+    @MainActor static var onFailure: ((String) -> Void)?
+
+    /// macOS hides notices from the frontmost app unless a delegate asks to show them.
+    private final class ForegroundPresenter: NSObject, UNUserNotificationCenterDelegate {
+        func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+            completionHandler(Notifier.foregroundOptions)
+        }
+    }
+
+    static let foregroundOptions: UNNotificationPresentationOptions = [.banner, .list]
+    nonisolated(unsafe) private static let presenter = ForegroundPresenter()
+    private static let installLock = NSLock()
+    nonisolated(unsafe) private static var installed = false
+
+    /// Never in the XCTest host: tests must not touch the real notification center.
+    static func shouldInstall(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        environment["XCTestConfigurationFilePath"] == nil
+    }
+
+    private static func center() -> UNUserNotificationCenter? {
+        guard shouldInstall() else { return nil }
+        let center = UNUserNotificationCenter.current()
+        installLock.withLock {
+            if !installed {
+                center.delegate = presenter
+                installed = true
+            }
+        }
+        return center
+    }
+
+    static func authorizationProblem(granted: Bool, error: Error?) -> String? {
+        if let error { return "Notifications are unavailable: \(error.localizedDescription)" }
+        return granted ? nil : "Notifications are off for Tweaks in System Settings. Notices are listed here instead."
+    }
+
+    static func deliveryProblem(title: String, error: Error?) -> String? {
+        error.map { "Couldn't show the notice “\(title)”: \($0.localizedDescription)" }
+    }
+
+    private static func report(_ message: String?) {
+        guard let message else { return }
+        Task { @MainActor in onFailure?(message) }
+    }
+
     static func requestPermission() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
+        center()?.requestAuthorization(options: [.alert]) { granted, error in
+            report(authorizationProblem(granted: granted, error: error))
+        }
     }
 
     static func post(title: String, body: String) {
+        guard let center = center() else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { error in
+            report(deliveryProblem(title: title, error: error))
+        }
     }
 }

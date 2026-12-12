@@ -12,10 +12,11 @@ struct BundledMediaProvider: MetadataProvider {
         // MediaFacts is Sendable. The raw dictionary is not, so it stays on the GCD thread.
         // Waiting here on a Swift task can deadlock the cooperative pool, because the
         // bundle's own read schedules a task.
-        let facts: MediaFacts = await withCheckedContinuation { continuation in
+        // A reader that could not run throws (MetadataService retries it on the next
+        // menu open); an empty result is unsupported media and is a real answer.
+        let facts: MediaFacts = try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                let raw = MediaLibrary.facts(for: path) ?? [:]
-                continuation.resume(returning: MediaFacts(dictionary: raw))
+                continuation.resume(with: Result { try MediaFacts(readerResult: MediaLibrary.facts(for: path)) })
             }
         }
         var metadata = MediaMetadata()
@@ -26,9 +27,10 @@ struct BundledMediaProvider: MetadataProvider {
 
 enum MediaLibrary {
     /// `AnyClass` is not Sendable. The unfair lock is the only way into this cache.
+    /// Only a successfully loaded reader is cached. A missing or unloadable bundle (for
+    /// example while the app is being replaced) is tried again on the next read.
     private struct Cache: @unchecked Sendable {
         var reader: AnyClass?
-        var gaveUp = false
     }
 
     private static let cache = OSAllocatedUnfairLock(initialState: Cache())
@@ -46,12 +48,11 @@ enum MediaLibrary {
 
     private static func load(_ cache: inout Cache) -> AnyClass? {
         if let reader = cache.reader { return reader }
-        if cache.gaveUp { return nil }
-        guard let url = bundleURL() else { cache.gaveUp = true; return nil }
+        guard let url = bundleURL() else { return nil }
         let bundle = Bundle(url: url)
-        guard bundle?.load() == true else { cache.gaveUp = true; return nil }
+        guard bundle?.load() == true else { return nil }
         let cls = bundle?.principalClass ?? NSClassFromString("TweaksMediaReader")
-        guard let cls else { cache.gaveUp = true; return nil }
+        guard let cls else { return nil }
         cache.reader = cls
         return cls
     }

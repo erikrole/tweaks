@@ -42,6 +42,24 @@ enum AX {
         return value as? T
     }
 
+    /// Reads a Boolean state such as minimized or full screen, telling "the app doesn't
+    /// have this state" (false) apart from "the read failed or timed out" (nil).
+    static func flag(_ element: AXUIElement, _ name: String) -> Bool? {
+        var value: AnyObject?
+        let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        return flagState(result: result, value: value)
+    }
+
+    /// An app that doesn't expose the attribute (unsupported, or no value) isn't in that
+    /// state; any other failure leaves the state unknown.
+    static func flagState(result: AXError, value: AnyObject?) -> Bool? {
+        switch result {
+        case .success: return value as? Bool
+        case .attributeUnsupported, .noValue: return false
+        default: return nil
+        }
+    }
+
     static func children(_ element: AXUIElement) -> [AXUIElement] {
         attribute(element, kAXChildrenAttribute) ?? []
     }
@@ -100,28 +118,69 @@ enum NotificationCloser {
         actions.first { $0.hasPrefix("Name:Clear All") } ?? actions.first { $0.hasPrefix("Name:Close") }
     }
 
-    /// Closes everything on screen. Stacks reveal more notifications as they're cleared,
-    /// so it repeats a few times.
-    @discardableResult
-    static func closeAll() -> Int {
-        var closed = 0
-        for _ in 0..<8 {
-            let notifications = visibleNotifications().filter { $0.closeAction != nil }
-            guard !notifications.isEmpty else { break }
-            for notification in notifications {
-                if let action = notification.closeAction,
-                   AXUIElementPerformAction(notification.element, action as CFString) == .success {
-                    closed += 1
-                }
-            }
-        }
-        return closed
+    struct ClearResult: Equatable {
+        var closed: Int
+        /// Notifications still on screen after the last pass, including any without a
+        /// close action.
+        var remaining: Int
     }
 
-    /// True for the banner Shortcuts shows while a shortcut runs.
+    /// Short follow-up passes for stacks that reveal more notifications a moment after
+    /// being cleared. Kept brief so a notification arriving later isn't cleared too.
+    static let followUpDelay: TimeInterval = 0.25
+    static let followUpPasses = 2
+
+    /// Closes everything on screen. Stacks reveal more notifications as they're cleared,
+    /// so it repeats a few times, then checks again briefly afterwards.
+    @discardableResult
+    static func closeAll() -> Int {
+        let result = clearVisible()
+        if shouldFollowUp(after: result, attempt: 0) { scheduleFollowUp(attempt: 1) }
+        return result.closed
+    }
+
+    static func clearVisible() -> ClearResult {
+        clear(maxPasses: 8, visible: visibleNotifications) { notification in
+            guard let action = notification.closeAction else { return false }
+            return AXUIElementPerformAction(notification.element, action as CFString) == .success
+        }
+    }
+
+    /// Repeats until nothing is left, a pass closes nothing, or the passes run out.
+    static func clear<Item>(maxPasses: Int, visible: () -> [Item], close: (Item) -> Bool) -> ClearResult {
+        var closed = 0
+        for _ in 0..<maxPasses {
+            let items = visible()
+            guard !items.isEmpty else { return ClearResult(closed: closed, remaining: 0) }
+            let closedThisPass = items.reduce(0) { $0 + (close($1) ? 1 : 0) }
+            closed += closedThisPass
+            if closedThisPass == 0 { return ClearResult(closed: closed, remaining: items.count) }
+        }
+        return ClearResult(closed: closed, remaining: visible().count)
+    }
+
+    /// Follow up only after something was cleared, and only a bounded number of times.
+    static func shouldFollowUp(after result: ClearResult, attempt: Int) -> Bool {
+        result.closed > 0 && attempt < followUpPasses
+    }
+
+    private static func scheduleFollowUp(attempt: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + followUpDelay) {
+            guard AX.isTrusted else { return }
+            let result = clearVisible()
+            if shouldFollowUp(after: result, attempt: attempt) { scheduleFollowUp(attempt: attempt + 1) }
+        }
+    }
+
+    /// True for the banner Shortcuts shows while a shortcut runs ("Shortcuts, <name>,
+    /// Running…"). Only a whole "Running" part counts, so a failure message that merely
+    /// mentions running is left alone.
     static func isShortcutRunning(_ summary: String) -> Bool {
-        let lower = summary.lowercased()
-        return lower.hasPrefix("shortcuts") && lower.contains("running")
+        let parts = summary.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        guard parts.count >= 2, parts[0] == "shortcuts", let last = parts.last else { return false }
+        var status = Substring(last)
+        while let end = status.last, end == "…" || end == "." { status = status.dropLast() }
+        return status.trimmingCharacters(in: .whitespaces) == "running"
     }
 }
 
@@ -275,7 +334,11 @@ final class ShortcutBannerDismisser {
 final class GreenButtonFill {
     private struct SavedWindow {
         let element: AXUIElement
+        /// Where the window was before it was filled; kept until a restore succeeds.
         let frame: CGRect
+        /// Where the window actually ended up, which a size-capped app keeps short of
+        /// the visible frame.
+        let achieved: CGRect
     }
 
     private var tap: CFMachPort?
@@ -291,11 +354,20 @@ final class GreenButtonFill {
         case restore(CGRect)
     }
 
-    static func decision(frame: CGRect, target: CGRect, saved: CGRect?) -> FillDecision {
-        if approximatelyEqual(frame, target), let saved {
+    /// A window at the filled frame, or where its app capped the fill, is restored.
+    /// Filling again keeps the original frame until a restore has succeeded.
+    static func decision(frame: CGRect, target: CGRect, saved: CGRect?, achieved: CGRect? = nil) -> FillDecision {
+        if let saved, approximatelyEqual(frame, target) || achieved.map({ approximatelyEqual(frame, $0) }) == true {
             return .restore(saved)
         }
-        return .fill(save: frame)
+        return .fill(save: saved ?? frame)
+    }
+
+    /// Whether a frame write changed anything, so the click is consumed. An unreadable
+    /// result counts as a change only if the write itself reported success.
+    static func frameChanged(before: CGRect, after: CGRect?, wrote: Bool) -> Bool {
+        guard let after else { return wrote }
+        return wrote || !approximatelyEqual(before, after, tolerance: 1)
     }
 
     /// A greyed-out button belongs to a window that can't resize, and a plain click on
@@ -371,7 +443,8 @@ final class GreenButtonFill {
             // Passing Option through invokes native Zoom, not full screen.
             guard Self.toggleFullScreen(window) else { return false }
         } else {
-            toggleFill(window)
+            // Nothing could be read or changed: let macOS have the click.
+            guard toggleFill(window) else { return false }
         }
         swallowNextMouseUp = true
         return true
@@ -407,19 +480,30 @@ final class GreenButtonFill {
         point.x - bounds.minX <= 90 && point.y - bounds.minY <= 40
     }
 
-    private func toggleFill(_ window: AXUIElement) {
-        guard let frame = Self.frame(of: window), let screen = Self.screen(containing: frame) else { return }
+    /// Returns false when the window's frame couldn't be read or nothing changed.
+    private func toggleFill(_ window: AXUIElement) -> Bool {
+        guard let frame = Self.frame(of: window), let screen = Self.screen(containing: frame) else { return false }
         let target = Self.axVisibleFrame(of: screen)
         let key = Self.windowKey(window)
-        switch Self.decision(frame: frame, target: target, saved: savedFrames[key]?.frame) {
-        case let .fill(previous):
-            savedFrames[key] = SavedWindow(element: window, frame: previous)
-            Self.setFrame(target, of: window)
-        case let .restore(previous):
-            if Self.setFrame(previous, of: window) {
+        let saved = savedFrames[key]
+        switch Self.decision(frame: frame, target: target, saved: saved?.frame, achieved: saved?.achieved) {
+        case let .fill(original):
+            let wrote = Self.setFrame(target, of: window)
+            let after = Self.frame(of: window)
+            guard Self.frameChanged(before: frame, after: after, wrote: wrote) else { return false }
+            savedFrames[key] = SavedWindow(element: window, frame: original, achieved: after ?? target)
+        case let .restore(original):
+            if Self.setFrame(original, of: window) {
                 savedFrames[key] = nil
+                return true
             }
+            // A partial restore keeps the original; note where the window is now so the
+            // next click tries the restore again.
+            let after = Self.frame(of: window)
+            guard Self.frameChanged(before: frame, after: after, wrote: false), let after else { return false }
+            savedFrames[key] = SavedWindow(element: window, frame: original, achieved: after)
         }
+        return true
     }
 
     // MARK: Geometry (AX uses top-left origin, AppKit uses bottom-left)

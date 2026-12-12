@@ -123,7 +123,7 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
   connection with a five-minute cooldown.
   It never changes VPN authentication; Duo may still be required by the VPN.
   Turning the feature off or quitting restores any Wi-Fi state it owns.
-- **Remind me to reconnect GlobalProtect** (on by default): if you leave the wired
+- **Remind me to reconnect GlobalProtect** (off unless you turn it on): if you leave the wired
   network with GlobalProtect turned off, one notification reminds you to reconnect
   it. Tweaks never connects, disconnects or reroutes the VPN.
 - Network shares are unmounted as the Mac sleeps and remounted after wake once the
@@ -149,15 +149,17 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
 
 **Keep Awake** (replaces caffeinate)
 - Two modes, both running until you stop them:
-  - **Away** (A): the Mac stays awake and never reaches the lock
-    screen, so you and remote agents can always get in. The display never sleeps;
+  - **Away** (A): while you're logged in and unlocked, the Mac stays awake and
+    idle never locks it, so you and remote agents can get in. The display never sleeps;
     instead the built-in screen fades to 0 (external displays fade to black) after
-    two idle minutes and comes back on any key or mouse input. It doesn't dim while
+    two idle minutes and comes back on any key or mouse input. It doesn't dim on its own while
     another process holds the display on, such as a video playing in Safari, Chrome,
     QuickTime or IINA; Tweaks' own hold and a `caffeinate -d` hold don't count.
     **Dim now** (Z) starts Away already dimmed; with a session running it keeps that
-    session's end unless you pick a new one in the panel. The Mac
-    stays unlocked while Away runs. macOS manages keyboard backlighting. With the screen saver set to Never,
+    session's end unless you pick a new one in the panel, and it dims even while a
+    video holds the display on. A lock you start
+    yourself is kept: at the lock screen Away only holds the Mac awake and stops dimming
+    until you unlock. macOS manages keyboard backlighting. With the screen saver set to Never,
     Away leaves the macOS keyboard inactivity timer free to run.
   - **Screen stays on** (O): no dimming, no sleep, for renders or anything you
     want to watch.
@@ -190,7 +192,7 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
   Tweaks can't use, is ignored with a message and leaves the running session alone.
 
 **Finder** (formerly Finder Utilities)
-- Copy Path with NAS, Box and Google Drive roots shortened
+- Copy Path with NAS, Box and Google Drive roots shortened (any mounted volume is shortened; a volume or share root is copied in full)
   (`/Volumes/users/shares/Media/Foo.mov` → `Media/Foo.mov`), Copy Original Path, and
   Inspect Media (frame size, frame rate, duration, codec, alpha, color, audio, DPI).
   Turn it on in System Settings › Login Items & Extensions › Finder Extensions. The

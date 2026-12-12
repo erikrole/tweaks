@@ -59,6 +59,19 @@ enum EthernetHandoffPolicy {
         && defaultRoute.interface?.hasPrefix("utun") == true
         && gatewayRoute.isStaticHost && gatewayRoute.interface == wifiInterface
     }
+
+    /// How long (awake time) dock Ethernet must stay gone before the last attempt's
+    /// identity is forgotten. A link bounce, DHCP renewal or wake keeps it; a later
+    /// docking with the same addresses may then hand off again. The five-minute
+    /// cooldown on the attempt time is separate and unchanged.
+    static let attemptResetDelay: TimeInterval = 60
+
+    /// Ethernet was first seen missing at `missingSince` (system uptime, which stops
+    /// during sleep) and is still missing at `now`.
+    static func forgetsAttempt(missingSince: TimeInterval?, now: TimeInterval) -> Bool {
+        guard let missingSince else { return false }
+        return now - missingSince >= attemptResetDelay
+    }
 }
 
 struct EthernetHandoffSavedState: Codable {
@@ -148,6 +161,8 @@ final class EthernetHandoffWorker: @unchecked Sendable {
     private var attempted = false
     private var readySince: Date?
     private var wiredIdentity: String?
+    /// System uptime when dock Ethernet was first seen missing; nil while present.
+    private var wiredMissingSince: TimeInterval?
     private var saved: EthernetHandoffSavedState
 
     init(directory: URL,
@@ -220,7 +235,7 @@ final class EthernetHandoffWorker: @unchecked Sendable {
             store = nil
             let restored = prepare() ? restoreWifiIfNeeded() : !saved.wifiRestoreNeeded
             if !restored { armRecoveryOnly() }
-            wiredIdentity = nil; readySince = nil; attempted = false
+            wiredIdentity = nil; readySince = nil; attempted = false; wiredMissingSince = nil
             completion?(restored)
         }
     }
@@ -416,8 +431,16 @@ final class EthernetHandoffWorker: @unchecked Sendable {
             publish(.waiting, "Waiting for usable dock Ethernet.")
             if wiredIdentity != nil { log("Dock Ethernet unavailable; waiting") }
             wiredIdentity = nil; readySince = nil; attempted = false
+            let now = ProcessInfo.processInfo.systemUptime
+            if wiredMissingSince == nil { wiredMissingSince = now }
+            if saved.lastAttemptKey != nil, EthernetHandoffPolicy.forgetsAttempt(missingSince: wiredMissingSince, now: now) {
+                saved.lastAttemptKey = nil
+                do { try persist() } catch { log("Could not save the cleared handoff attempt") }
+                log("Dock Ethernet stayed disconnected; the next docking may hand off again")
+            }
             return
         }
+        wiredMissingSince = nil
         let identity = "\(wired.interface):\(wired.address):\(wired.router)"
         if wiredIdentity != identity {
             wiredIdentity = identity; readySince = Date(); attempted = false
@@ -453,11 +476,23 @@ final class EthernetHandoffWorker: @unchecked Sendable {
         guard let gatewayAddress = gatewayRoute.destination else { return }
         let attemptKey = "\(identity)|\(gatewayAddress)|\(vpnAddress() ?? "")"
         guard saved.lastAttemptKey != attemptKey else { attempted = true; return }
-        attempted = true
-        saved.lastAttemptKey = attemptKey
-        saved.lastAttempt = Date().timeIntervalSince1970
-        saved.wifiRestoreNeeded = true
-        do { try persist() } catch { log("Handoff skipped: recovery state could not be saved"); saved.wifiRestoreNeeded = false; return }
+        // The probes above take seconds. Read the routes, the dock and Wi-Fi power again
+        // so a user who turned Wi-Fi off meanwhile keeps it off.
+        let stillDue = { [self] () -> Bool in
+            guard isCurrent(session), let current = wiredConnection(),
+                  "\(current.interface):\(current.address):\(current.router)" == identity else { return false }
+            let freshDefault = route("default"), freshGateway = route(gatewayHost)
+            return freshGateway.destination == gatewayAddress && globalProtectOwnsDefaultRoute(freshDefault)
+                && EthernetHandoffPolicy.shouldHandoff(ethernetReady: true, wifiOn: true, attempted: attempted,
+                                                       secondsSinceAttempt: Date().timeIntervalSince1970 - saved.lastAttempt,
+                                                       defaultRoute: freshDefault, gatewayRoute: freshGateway,
+                                                       wifiInterface: wifi, globalProtectConnected: true)
+        }
+        guard claimHandoff(wifi: wifi, attemptKey: attemptKey, stillDue: stillDue) else {
+            publish(.waiting, "Handoff skipped; Wi-Fi was left as it is.")
+            log("Handoff skipped: conditions changed during checks or state could not be saved")
+            return
+        }
         publish(.working, "Moving the VPN to Ethernet; Wi-Fi will be restored.")
         log("VPN is still using Wi-Fi; starting one bounded Ethernet handoff")
         defer { _ = restoreWifiIfNeeded() }
@@ -495,6 +530,19 @@ final class EthernetHandoffWorker: @unchecked Sendable {
         guard check.status == 0 else { publish(.waiting, "Ethernet route verified; HTTPS check did not complete."); log("Ethernet route verified; HTTPS connectivity check did not complete"); return }
         publish(.active, "Verified VPN on Ethernet, Wi-Fi restored, and HTTPS reachable.")
         log("Verified: VPN uses Ethernet, Wi-Fi is restored, HTTPS is reachable")
+    }
+
+    /// Takes ownership of Wi-Fi for one handoff, on the worker queue. Everything checked
+    /// before the slow probes is read again (`stillDue`), and Wi-Fi power last; if
+    /// anything changed, nothing is recorded and Wi-Fi is left as it is.
+    func claimHandoff(wifi: String, attemptKey: String, stillDue: () -> Bool) -> Bool {
+        guard stillDue(), wifiOn(wifi) else { return false }
+        attempted = true
+        saved.lastAttemptKey = attemptKey
+        saved.lastAttempt = Date().timeIntervalSince1970
+        saved.wifiRestoreNeeded = true
+        do { try persist() } catch { log("Handoff skipped: recovery state could not be saved"); saved.wifiRestoreNeeded = false; return false }
+        return true
     }
 
     private func schedule(after delay: TimeInterval = 2) {

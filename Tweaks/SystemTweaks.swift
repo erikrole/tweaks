@@ -38,44 +38,73 @@ enum CapsLockTweak {
     static let deviceOriginalsKey = "capsLockDeviceOriginals"
     static let bootKey = "capsLockOriginalsBoot"
 
-    static func apply(defaults: UserDefaults = .standard) {
+    /// Returns the execution status: Ready only when every keyboard accepted the write.
+    @discardableResult
+    static func apply(defaults: UserDefaults = .standard) -> FeatureRuntime {
         withServices { services in
             // Services without a registry ID all map to "0"; a duplicate key would trap.
             let current = Dictionary(services.map { service in
                 (registryID(service), (IOHIDServiceClientCopyProperty(service, "CapsLockDelayOverride" as CFString) as? NSNumber)?.intValue)
             }, uniquingKeysWith: { first, _ in first })
-            apply(current: current, boot: bootSession(), defaults: defaults) { id, value in
+            let failed = apply(current: current, boot: bootSession(), defaults: defaults) { id, value in
                 guard let service = services.first(where: { registryID($0) == id }) else { return false }
                 return IOHIDServiceClientSetProperty(service, "CapsLockDelayOverride" as CFString, NSNumber(value: value))
             }
+            return applyStatus(keyboards: current.count, failed: failed.count)
         }
     }
 
-    static func restore(defaults: UserDefaults = .standard) {
+    /// Returns a recovery status while any connected keyboard still holds Tweaks' 0.
+    @discardableResult
+    static func restore(defaults: UserDefaults = .standard) -> FeatureRuntime {
         withServices { services in
-            restore(ids: services.map(registryID), boot: bootSession(), defaults: defaults) { id, value in
+            let failed = restore(ids: services.map(registryID), boot: bootSession(), defaults: defaults) { id, value in
                 guard let service = services.first(where: { registryID($0) == id }) else { return false }
                 return IOHIDServiceClientSetProperty(service, "CapsLockDelayOverride" as CFString, NSNumber(value: value))
             }
+            return restoreStatus(failed: failed.count)
         }
     }
 
-    static func apply(current: [String: Int?], boot: String, defaults: UserDefaults,
-                      write: (String, Int) -> Bool) {
-        saveOriginals(current, boot: boot, defaults: defaults)
-        for id in current.keys { _ = write(id, CapsLockDelay.disabled) }
+    /// Originals saved this boot session that no restore has consumed yet.
+    static func hasPendingOriginals(defaults: UserDefaults = .standard) -> Bool {
+        !originals(boot: bootSession(), defaults: defaults).isEmpty
     }
 
+    /// Returns the keyboards whose write failed.
+    @discardableResult
+    static func apply(current: [String: Int?], boot: String, defaults: UserDefaults,
+                      write: (String, Int) -> Bool) -> [String] {
+        saveOriginals(current, boot: boot, defaults: defaults)
+        return current.keys.sorted().filter { !write($0, CapsLockDelay.disabled) }
+    }
+
+    /// Returns the connected keyboards whose original could not be written back.
+    @discardableResult
     static func restore(ids: [String], boot: String, defaults: UserDefaults,
-                        write: (String, Int) -> Bool) {
+                        write: (String, Int) -> Bool) -> [String] {
         var saved = originals(boot: boot, defaults: defaults)
+        var failed: [String] = []
         for id in ids {
             guard let value = saved[id] else { continue }
-            if write(id, value) { saved[id] = nil }
+            if write(id, value) { saved[id] = nil } else { failed.append(id) }
         }
         // A later enable captures the then-current setting; failed/disconnected
         // devices keep their original until a successful restore.
         defaults.set(saved, forKey: deviceOriginalsKey)
+        return failed
+    }
+
+    static func applyStatus(keyboards: Int, failed: Int) -> FeatureRuntime {
+        if keyboards == 0 { return .init(phase: .waiting, message: "No keyboard found yet.") }
+        if failed == 0 { return .init(phase: .ready, message: "Caps Lock turns on without a hold.") }
+        return .init(phase: .blocked, message: "macOS refused the change on \(failed) of \(keyboards) keyboard\(keyboards == 1 ? "" : "s"); retrying after wake.")
+    }
+
+    static func restoreStatus(failed: Int) -> FeatureRuntime {
+        guard failed > 0 else { return .init(phase: .off, message: "Saved setting is off.") }
+        return .init(phase: .blocked, message: "Couldn't put back the Caps Lock hold on \(failed) keyboard\(failed == 1 ? "" : "s"); retrying after wake.",
+                     finishingRecovery: true)
     }
 
     static func saveOriginals(_ current: [String: Int?], boot: String, defaults: UserDefaults) {
@@ -105,12 +134,26 @@ enum CapsLockTweak {
         String((IOHIDServiceClientGetRegistryID(service) as? NSNumber)?.uint64Value ?? 0, radix: 16)
     }
 
-    private static func withServices(_ body: ([IOHIDServiceClient]) -> Void) {
+    private static func withServices<T>(_ body: ([IOHIDServiceClient]) -> T) -> T {
         let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
         let services = IOHIDEventSystemClientCopyServices(client) as? [IOHIDServiceClient] ?? []
-        body(services.filter { IOHIDServiceClientConformsTo($0, 1, 6) != 0 })
+        return body(services.filter { IOHIDServiceClientConformsTo($0, 1, 6) != 0 })
     }
 
+}
+
+extension TweakController {
+    /// Applies the Caps Lock override and shows failed keyboards in its status.
+    func applyCapsLock() {
+        updateRuntime(.capsLockNoDelay, status: CapsLockTweak.apply())
+    }
+
+    /// Restores originals; a failed write stays visible as recovery while the switch is off.
+    /// Registry IDs are per service and boot session, and a reconnected keyboard comes
+    /// back as a new service with the system hold, so retries cover connected keyboards.
+    func restoreCapsLock() {
+        updateRuntime(.capsLockNoDelay, status: CapsLockTweak.restore())
+    }
 }
 
 // MARK: - Audio
@@ -197,18 +240,25 @@ enum OutputAudio {
 
     static func isMuted() -> Bool {
         guard let device = defaultDevice() else { return false }
+        return readMuted(device) == true
+    }
+
+    private static func readMuted(_ device: AudioDeviceID) -> Bool? {
         var address = muteAddress()
         var value = UInt32(0)
         var size = UInt32(MemoryLayout<UInt32>.size)
-        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr else { return false }
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr else { return nil }
         return value != 0
     }
 
-    static func setMuted(_ muted: Bool, device: AudioDeviceID? = nil) {
-        guard let device = device ?? defaultDevice() else { return }
+    /// True only when the write succeeds and the mute state reads back as requested.
+    @discardableResult
+    static func setMuted(_ muted: Bool, device: AudioDeviceID? = nil) -> Bool {
+        guard let device = device ?? defaultDevice() else { return false }
         var address = muteAddress()
         var value = UInt32(muted ? 1 : 0)
-        AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value)
+        guard AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value) == noErr else { return false }
+        return readMuted(device) == muted
     }
 }
 
@@ -310,12 +360,17 @@ final class MuteIndicator {
 // MARK: - Music
 
 /// Quits Music when it launches within a moment of the play/pause key, which is how
-/// macOS's media-key handling opens it. Opening Music any other way is left alone.
+/// macOS's media-key handling opens it. This is a timing heuristic: Music opened by
+/// hand within the window after a Play key is also quit, and a launch that takes
+/// longer than the window to finish is left running. Turning the tweak off discards
+/// the remembered key and any callback already queued.
 @MainActor
 final class MusicLaunchBlocker {
     private var keyMonitor: Any?
     private var launchObserver: NSObjectProtocol?
     private var lastPlayKey: Date?
+    /// Bumped by stop(); callbacks queued by an earlier start do nothing.
+    private var generation = 0
 
     nonisolated static let musicBundleID = "com.apple.Music"
     /// How soon after the key a launch counts as caused by it.
@@ -327,15 +382,28 @@ final class MusicLaunchBlocker {
         return gap >= 0 && gap <= window
     }
 
+    func playKeyPressed(at date: Date, generation: Int) {
+        guard generation == self.generation else { return }
+        lastPlayKey = date
+    }
+
+    /// Whether to quit this launch; false for a callback from before the last stop().
+    func launchObserved(at date: Date, generation: Int) -> Bool {
+        generation == self.generation && Self.shouldBlock(launchAt: date, lastPlayKey: lastPlayKey)
+    }
+
+    var currentGeneration: Int { generation }
+
     func start() {
         guard keyMonitor == nil else { return }
+        let generation = self.generation
         // Media keys arrive as system-defined events; subtype 8 carries the key code.
         keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .systemDefined) { [weak self] event in
             guard event.subtype.rawValue == 8 else { return }
             let keyCode = (event.data1 & 0xFFFF_0000) >> 16
             let keyDown = ((event.data1 & 0xFF00) >> 8) == 0xA
             guard keyDown, keyCode == Int(NX_KEYTYPE_PLAY) else { return }
-            Task { @MainActor in self?.lastPlayKey = Date() }
+            Task { @MainActor in self?.playKeyPressed(at: Date(), generation: generation) }
         }
         launchObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
@@ -344,13 +412,15 @@ final class MusicLaunchBlocker {
                   app.bundleIdentifier == Self.musicBundleID else { return }
             let pid = app.processIdentifier
             Task { @MainActor in
-                guard let self, Self.shouldBlock(launchAt: Date(), lastPlayKey: self.lastPlayKey) else { return }
+                guard let self, self.launchObserved(at: Date(), generation: generation) else { return }
                 NSRunningApplication(processIdentifier: pid)?.terminate()
             }
         }
     }
 
     func stop() {
+        generation += 1
+        lastPlayKey = nil
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         if let launchObserver { NSWorkspace.shared.notificationCenter.removeObserver(launchObserver) }

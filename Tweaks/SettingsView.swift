@@ -579,6 +579,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         withObservationTracking { [weak self] in
             guard let self else { return }
             _ = self.tweaks.runtimeStatuses
+            _ = self.tweaks.renderAwake.holdFailedFor
             _ = self.tweaks.hasAccessibility
             _ = self.tweaks.shortcutErrors
             _ = self.tweaks.shortcuts.shortcuts

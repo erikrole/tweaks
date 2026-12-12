@@ -10,6 +10,12 @@ enum ShareMountResult: Equatable, Sendable {
     case mounted, failed(Int32), timedOut, cancelled, cancellationUnconfirmed
 }
 
+/// What a request to connect a share came to. `coolingDown` means no request was made:
+/// an earlier attempt failed and the next one is allowed at `until`.
+enum ShareConnectResult: Equatable, Sendable {
+    case connected, failed, coolingDown(until: Date)
+}
+
 protocol ShareMountBackend: Sendable {
     /// `completion` must run on `queue`, the attempt's serial queue, so a finished request
     /// can never be cancelled after NetFS has released it.
@@ -399,16 +405,28 @@ actor ShareMounter {
         } onCancel: { safety.invalidate() }
     }
 
-    func mount(_ url: URL) async -> Bool {
-        guard !Task.isCancelled, let snapshot = mounted() else { return false }
-        if ShareAutoConnect.sharesToMount(wanted: [url], mounted: snapshot.map(\.serverURL)).isEmpty { return true }
-        guard await revisitQuarantine(), !Task.isCancelled,
-              clock() >= cooldown[url, default: 0], let lease = safety.begin() else { return false }
+    func mount(_ url: URL) async -> Bool { await connect(url) == .connected }
+
+    /// `starting` runs on the main actor just before a real request is made, so callers
+    /// show "Connecting" only then, never for a refusal during the failure cooldown.
+    func connect(_ url: URL, starting: @escaping @MainActor @Sendable () -> Void = {}) async -> ShareConnectResult {
+        guard !Task.isCancelled, let snapshot = mounted() else { return .failed }
+        if ShareAutoConnect.sharesToMount(wanted: [url], mounted: snapshot.map(\.serverURL)).isEmpty { return .connected }
+        guard await revisitQuarantine(), !Task.isCancelled else { return .failed }
+        if let next = cooldown[url], clock() < next { return .coolingDown(until: Date(timeIntervalSinceReferenceDate: next)) }
+        guard let lease = safety.begin() else { return .failed }
+        let result = await mountWithLease(url, lease: lease, starting: starting)
+        return result ? .connected : .failed
+    }
+
+    private func mountWithLease(_ url: URL, lease: ShareMountSafety.Lease,
+                                starting: @escaping @MainActor @Sendable () -> Void) async -> Bool {
         var requestHelper: ShareHelperIdentity?
         defer {
             if safety.outstanding(lease) { quarantine = (url, lease, requestHelper ?? ShareHelperRecovery.currentIdentity()) }
             safety.end(lease)
         }
+        await MainActor.run { starting() }
         return await withTaskCancellationHandler {
             guard !Task.isCancelled else { return false }
             log("Starting bounded share connection")

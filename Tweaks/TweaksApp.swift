@@ -245,6 +245,7 @@ final class TweakController {
         if imageActions.isExporting { return "Wait for image exports to finish before updating Tweaks." }
         if overcastActions.isUploading { return "Wait for the Overcast upload to finish before updating Tweaks." }
         if safeEject.busy { return "Wait for drive ejection to finish before updating Tweaks." }
+        if duplicates.busy { return "Wait for the duplicate download to move to the Trash before updating Tweaks." }
         return nil
     }
 
@@ -274,13 +275,16 @@ final class TweakController {
         ethernetHandoff.onStatus = { [weak self] in self?.updateRuntime(.preferEthernetForVPN, status: $0) }
         keepAwake.onAction = { [weak self] in self?.recentActions.record($0) }
         keepAwake.extendHint = { [weak self] in
-            guard let self, settings?.isOn(.keepAwakeHotKey) == true else { return nil }
-            return shortcuts.shortcut(for: .keepAwake)?.label
+            guard let self else { return nil }
+            return KeepAwake.extendHintLabel(switchOn: settings?.isOn(.keepAwakeHotKey) == true,
+                                             shortcutLabel: shortcuts.shortcut(for: .keepAwake)?.label,
+                                             registered: hotKeys[.keepAwake]?.registrationStatus == noErr && shortcutErrors[.keepAwake] == nil)
         }
         linkCleaner.onAction = { [weak self] in self?.recentActions.record($0) }
         volumeLimits.onAction = { [weak self] in self?.recentActions.record($0) }
         downloads.onAction = { [weak self] in self?.recentActions.record($0) }
         dmg.onAction = { [weak self] in self?.recentActions.record($0) }
+        Notifier.onFailure = { [weak self] in self?.recentActions.record($0) }
         duplicates.onAction = { [weak self] in self?.recentActions.record($0) }
         imageActions.onAction = { [weak self] in self?.recentActions.record($0) }
         overcastActions.onAction = { [weak self] in self?.recentActions.record($0) }
@@ -295,7 +299,7 @@ final class TweakController {
         guard runtimeStatuses[tweak] != status else { return }
         runtimeStatuses[tweak] = status
         // Poll/check progress is visible, but never fills the action history.
-        guard record, settings?.isOn(tweak) == true || status.finishingRecovery,
+        guard record, !status.quiet, settings?.isOn(tweak) == true || status.finishingRecovery,
               [.active, .ready, .waiting, .blocked].contains(status.phase),
               recordedRuntime[tweak] != status else { return }
         recordedRuntime[tweak] = status
@@ -398,17 +402,19 @@ final class TweakController {
             capsLockTimer?.invalidate()
             capsLockTimer = nil
             if on {
-                CapsLockTweak.apply()
+                applyCapsLock()
                 // Reapply now and then: plugging in a keyboard resets it.
-                let timer = Timer(timeInterval: CapsLockTweak.reapplyInterval, repeats: true) { _ in CapsLockTweak.apply() }
+                let timer = Timer(timeInterval: CapsLockTweak.reapplyInterval, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.applyCapsLock() }
+                }
                 timer.tolerance = 60
                 RunLoop.main.add(timer, forMode: .common)
                 capsLockTimer = timer
             } else {
-                CapsLockTweak.restore()
+                restoreCapsLock()
             }
         case .wakeVolumeLimit:
-            break // Applied in didWake.
+            if !on { volumeLimits.cancelWakeWait() } // Applied in didWake.
         case .muteIcon:
             on ? mute.start() : mute.stop()
         case .lowercaseExtensions, .calendarInvites, .unzipDownloads, .duplicateDownloads:
@@ -551,7 +557,8 @@ final class TweakController {
         if settings?.isOn(.wakeVolumeLimit) == true {
             volumeLimits.applyWakeLimit(deviceLimitsEnabled: settings?.isOn(.deviceVolumeLimits) == true)
         }
-        if settings?.isOn(.capsLockNoDelay) == true { CapsLockTweak.apply() }
+        if settings?.isOn(.capsLockNoDelay) == true { applyCapsLock() }
+        else if CapsLockTweak.hasPendingOriginals() { restoreCapsLock() }
     }
 
     func cleanLink() {

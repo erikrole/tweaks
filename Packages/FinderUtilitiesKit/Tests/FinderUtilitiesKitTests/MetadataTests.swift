@@ -38,6 +38,25 @@ private struct FailsOnce: MetadataProvider {
     }
 }
 
+/// Mirrors the Finder extension's bundled reader: each call returns the next scripted
+/// raw result, where `nil` is "reader unavailable" and `[:]` is "unsupported media".
+private actor Script {
+    var results: [[String: Int]?]
+    var calls = 0
+    init(_ results: [[String: Int]?]) { self.results = results }
+    func next() -> [String: Int]? { calls += 1; return results.isEmpty ? [:] : results.removeFirst() }
+}
+
+private struct ScriptedReader: MetadataProvider {
+    let script: Script
+    func metadata(for url: URL) async throws -> MediaMetadata {
+        let raw = await script.next()
+        var meta = MediaMetadata()
+        try MediaFacts(readerResult: raw).apply(to: &meta)
+        return meta
+    }
+}
+
 private func settled(_ service: MetadataService, _ url: URL, where done: (MetadataState) -> Bool) async -> MetadataState {
     for _ in 0..<200 {
         let state = service.state(for: url)
@@ -48,6 +67,34 @@ private func settled(_ service: MetadataService, _ url: URL, where done: (Metada
 }
 
 @Suite struct MetadataTests {
+    // Review finding 31: a reader that could not run is a failure (retried on the next
+    // menu open), not a successful empty read cached for 30 seconds.
+    @Test func unavailableReaderIsRetriedButUnsupportedMediaIsCached() async throws {
+        #expect(throws: MetadataFailure.providerUnavailable) { try MediaFacts(readerResult: nil) }
+        #expect(try MediaFacts(readerResult: [:]) == MediaFacts())
+
+        let clock = Clock()
+        let script = Script([nil, ["width": 1920]])
+        let service = MetadataService(providers: [ScriptedReader(script: script)], datalessCheck: { _ in false },
+                                      maxAge: 30, now: { clock.now })
+        let url = URL(fileURLWithPath: "/tmp/render.mov")
+        _ = service.menuState(for: url)
+        #expect(await settled(service, url) { $0 != .loading } == .unavailable("Unreadable"))
+        _ = service.menuState(for: url)  // the very next menu open reads again
+        let retried = await settled(service, url) { if case .ready = $0 { return true }; return false }
+        guard case .ready(let meta) = retried else { Issue.record("expected a retried read, got \(retried)"); return }
+        #expect(meta.width == 1920)
+
+        // Unsupported media (reader ran, no facts) is a real result and stays fresh.
+        let other = URL(fileURLWithPath: "/tmp/notes.txt")
+        _ = service.menuState(for: other)
+        #expect(await settled(service, other) { $0 != .loading } == .ready(MediaMetadata()))
+        let callsAfterFirstRead = await script.calls
+        _ = service.menuState(for: other)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await script.calls == callsAfterFirstRead)
+    }
+
     @Test func failedReadIsRetriedAndAnOldResultIsReadAgain() async {
         let clock = Clock()
         let service = MetadataService(providers: [FailsOnce(state: Flaky())], datalessCheck: { _ in false },

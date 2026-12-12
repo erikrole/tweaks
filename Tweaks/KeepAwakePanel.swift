@@ -73,7 +73,8 @@ struct PanelItem: Identifiable {
     var key: String?
     var symbol: String?
     var detail: String?
-    let run: @MainActor (KeepAwake) -> Void
+    /// Nil for the mode cards: `PanelModel.run` starts them with the panel's chosen end.
+    var run: (@MainActor (KeepAwake) -> Void)? = nil
 }
 
 /// The panel's choices and keyboard selection.
@@ -85,9 +86,9 @@ final class PanelModel {
     /// The two mode cards. Only these take the keyboard selection.
     let modes: [PanelItem] = [
         PanelItem(id: "away", title: "Away", key: "A", symbol: "moon.fill",
-                  detail: "Awake and unlocked. Screen dims when idle.") { $0.startAway() },
+                  detail: "Awake, no idle lock. Screen dims when idle."),
         PanelItem(id: "screen-on", title: "Screen on", key: "O", symbol: "sun.max.fill",
-                  detail: "Never dims or sleeps. For renders.") { $0.startScreenOn() },
+                  detail: "Never dims or sleeps. For renders."),
     ]
     var selection: String
     var onDone: (() -> Void)?
@@ -127,7 +128,7 @@ final class PanelModel {
             guard let until = endControls.resolve() else { return }
             if item.id == "away" { keepAwake.startAway(until: until) }
             else { keepAwake.startScreenOn(until: until) }
-        } else { item.run(keepAwake) }
+        } else { item.run?(keepAwake) }
         onDone?()
     }
 

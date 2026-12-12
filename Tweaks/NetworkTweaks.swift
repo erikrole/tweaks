@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import NetFS
 import Network
+import os
 
 // MARK: - Network shares
 
@@ -63,15 +64,20 @@ enum NetworkShares {
     /// All callers share a bounded, cancellable mount and conservative recovery gate.
     static func mount(_ url: URL) async -> Bool { await ShareMounter.shared.mount(url) }
 
-    /// Whether the server answers on its file-sharing port within a second.
-    static func isReachable(_ url: URL) async -> Bool {
-        guard let host = url.host() else { return false }
-        let port: NWEndpoint.Port = switch url.scheme {
+    /// The port a share address names, or its protocol's usual file-sharing port.
+    static func reachabilityPort(for url: URL) -> UInt16 {
+        if let port = url.port, (1...65535).contains(port) { return UInt16(port) }
+        return switch url.scheme?.lowercased() {
         case "afp": 548
         case "nfs": 2049
         case "https": 443
         default: 445
         }
+    }
+
+    /// Whether the server answers on its file-sharing port within a second.
+    static func isReachable(_ url: URL) async -> Bool {
+        guard let host = url.host(), let port = NWEndpoint.Port(rawValue: reachabilityPort(for: url)) else { return false }
         return await withCheckedContinuation { continuation in
             let connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
             let once = OnceFlag()
@@ -149,21 +155,53 @@ final class ShareSleepManager {
 
     private var skipped: [String] = []
 
+    /// One deadline for the whole sleep-time share check. AppKit acknowledges the sleep
+    /// when the observer returns, so the unmounts have to start before then; the check
+    /// stays synchronous and the main thread waits at most this long.
+    static let sleepBudget: TimeInterval = 8
+    nonisolated private static let inspectionQueue = DispatchQueue(label: "Tweaks.share-sleep", qos: .userInitiated)
+
+    /// Splits mounted shares into those idle enough to unmount and those left connected.
+    /// Leave shares alone while a render runs or a file on them is open: a render reading
+    /// footage or writing frames there would fail on the next file. The checks run in
+    /// order on a worker; a share without an answer by the deadline is left connected
+    /// (fail closed), and an answer arriving later is ignored.
+    nonisolated static func sleepPlan(_ shares: [NetworkShares.Share], budget: TimeInterval,
+                                      rendering: @escaping @Sendable () -> Bool = RenderProcesses.anyRunning,
+                                      inUse: @escaping @Sendable (String) -> Bool = OpenFiles.volumeInUse,
+                                      queue: DispatchQueue = inspectionQueue)
+        -> (unmount: [NetworkShares.Share], skipped: [NetworkShares.Share]) {
+        let deadline = DispatchTime.now() + budget
+        let answers = OSAllocatedUnfairLock(initialState: (closed: false, idle: [Bool]()))
+        let done = DispatchSemaphore(value: 0)
+        queue.async {
+            defer { done.signal() }
+            guard !rendering() else { return }
+            for share in shares {
+                guard DispatchTime.now() < deadline else { return }
+                let idle = !inUse(share.mountPoint.path)
+                let kept = answers.withLock { state -> Bool in
+                    guard !state.closed else { return false }
+                    state.idle.append(idle); return true
+                }
+                guard kept else { return }
+            }
+        }
+        _ = done.wait(timeout: deadline)
+        let idle = answers.withLock { state -> [Bool] in state.closed = true; return state.idle }
+        var unmount: [NetworkShares.Share] = [], skipped: [NetworkShares.Share] = []
+        for (index, share) in shares.enumerated() {
+            if index < idle.count && idle[index] { unmount.append(share) } else { skipped.append(share) }
+        }
+        return (unmount, skipped)
+    }
+
     private func willSleep() {
         ShareMountSafety.shared.setSleeping(true)
         recovery.suspend()
-        skipped = []
-        // Leave shares alone while a render runs or a file on them is open: a render
-        // reading footage or writing frames there would fail on the next file.
-        let rendering = RenderProcesses.anyRunning()
-        var unmounting: [NetworkShares.Share] = []
-        for share in NetworkShares.mounted() {
-            if rendering || OpenFiles.volumeInUse(share.mountPoint.path) {
-                skipped.append(share.mountPoint.lastPathComponent)
-            } else {
-                unmounting.append(share)
-            }
-        }
+        let plan = Self.sleepPlan(NetworkShares.mounted(), budget: Self.sleepBudget)
+        skipped = plan.skipped.map { $0.mountPoint.lastPathComponent }
+        let unmounting = plan.unmount
         recovery.enqueue(unmounting.map(\.serverURL))
         for share in unmounting {
             recovery.beginUnmount(share.serverURL)
@@ -179,7 +217,7 @@ final class ShareSleepManager {
         ShareMountSafety.shared.setSleeping(false)
         if !skipped.isEmpty {
             Notifier.post(title: "Left \(skipped.joined(separator: ", ")) connected during sleep",
-                          body: "A file on it was open or a render was running.")
+                          body: "A file on it was open, a render was running, or it couldn't be checked in time.")
             skipped = []
         }
         recovery.resume()
@@ -195,7 +233,7 @@ final class ShareRemountQueue {
     private let defaults: UserDefaults
     private let mounted: @MainActor () -> [URL]
     private let reachable: @MainActor (URL) async -> Bool
-    private let mount: @MainActor (URL) async -> Bool
+    private let connect: ShareConnector.Connect
     private let wait: @MainActor (TimeInterval) async throws -> Void
     private let watchConnectivity: Bool
     private var task: Task<Void, Never>?
@@ -214,13 +252,14 @@ final class ShareRemountQueue {
     init(defaults: UserDefaults = .standard,
          mounted: @escaping @MainActor () -> [URL] = { NetworkShares.mounted().map(\.serverURL) },
          reachable: @escaping @MainActor (URL) async -> Bool = { await NetworkShares.isReachable($0) },
-         mount: @escaping @MainActor (URL) async -> Bool = { await ShareMounter.shared.mount($0) },
+         mount: (@MainActor (URL) async -> Bool)? = nil,
+         connect: ShareConnector.Connect? = nil,
          wait: @escaping @MainActor (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
          watchConnectivity: Bool = true) {
         self.defaults = defaults
         self.mounted = mounted
         self.reachable = reachable
-        self.mount = mount
+        self.connect = ShareConnector.resolve(connect: connect, mount: mount)
         self.wait = wait
         self.watchConnectivity = watchConnectivity
         pending = Set((defaults.stringArray(forKey: Self.key) ?? []).compactMap(URL.init(string:)))
@@ -299,11 +338,14 @@ final class ShareRemountQueue {
                     guard isReachable else { continue }
                     guard !Task.isCancelled, self.generation == token else { return }
                     self.busy = true
-                    self.onStatus?(.init(phase: .working, message: "Restoring a share after sleep.", finishingRecovery: true))
-                    let restored = await self.mount(url)
+                    // During the failure cooldown no request is made; the pass ends Waiting.
+                    let restored = await self.connect(url) { [weak self] in
+                        guard let self, !Task.isCancelled, self.generation == token else { return }
+                        self.onStatus?(.init(phase: .working, message: "Restoring a share after sleep.", finishingRecovery: true))
+                    }
                     guard !Task.isCancelled, self.generation == token else { return }
                     self.busy = false
-                    if restored { self.pending.remove(url); self.save() }
+                    if restored == .connected { self.pending.remove(url); self.save() }
                 }
                 self.onStatus?(.init(phase: self.pending.isEmpty ? .ready : .waiting, message: self.pending.isEmpty ? "Sleep restores complete." : "Waiting for \(self.pending.count) share restores; retry scheduled.", finishingRecovery: !self.pending.isEmpty))
                 attempt += 1
@@ -321,6 +363,18 @@ final class ShareRemountQueue {
     }
 }
 
+/// How share callers reach `ShareMounter`. An injected Bool `mount` (tests) is always
+/// the thing called; only when neither is given does the real mounter run.
+enum ShareConnector {
+    typealias Connect = @MainActor (URL, @escaping @MainActor @Sendable () -> Void) async -> ShareConnectResult
+
+    static func resolve(connect: Connect?, mount: (@MainActor (URL) async -> Bool)?) -> Connect {
+        if let connect { return connect }
+        if let mount { return { url, starting in starting(); return await mount(url) ? .connected : .failed } }
+        return { url, starting in await ShareMounter.shared.connect(url, starting: starting) }
+    }
+}
+
 /// Retries missing shares as dock/VPN routes settle, without canceling a mount on
 /// every path notification or stacking more requests behind a stalled helper.
 @MainActor
@@ -330,7 +384,7 @@ final class ShareAutoConnect {
     static let pollInterval: TimeInterval = 5 * 60
     private let mounted: @MainActor () -> [URL]
     private let reachable: @MainActor (URL) async -> Bool
-    private let mount: @MainActor (URL) async -> Bool
+    private let connect: ShareConnector.Connect
     private let wait: @MainActor (TimeInterval) async throws -> Void
     private let watchConnectivity: Bool
     private var monitor: ShareConnectivityWatcher?
@@ -343,10 +397,12 @@ final class ShareAutoConnect {
 
     init(mounted: @escaping @MainActor () -> [URL] = { NetworkShares.mounted().map(\.serverURL) },
          reachable: @escaping @MainActor (URL) async -> Bool = { await NetworkShares.isReachable($0) },
-         mount: @escaping @MainActor (URL) async -> Bool = { await ShareMounter.shared.mount($0) },
+         mount: (@MainActor (URL) async -> Bool)? = nil,
+         connect: ShareConnector.Connect? = nil,
          wait: @escaping @MainActor (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
          watchConnectivity: Bool = true) {
-        self.mounted = mounted; self.reachable = reachable; self.mount = mount
+        self.mounted = mounted; self.reachable = reachable
+        self.connect = ShareConnector.resolve(connect: connect, mount: mount)
         self.wait = wait; self.watchConnectivity = watchConnectivity
     }
 
@@ -408,15 +464,27 @@ final class ShareAutoConnect {
                         continue
                     }
                     guard !Task.isCancelled, self.running, self.generation == token else { break }
-                    self.onStatus?(.init(phase: .working, message: "Connecting a missing work share."))
-                    let connected = await self.mount(url)
+                    let result = await self.connect(url) { [weak self] in
+                        guard let self, self.running, self.generation == token else { return }
+                        self.onStatus?(.init(phase: .working, message: "Connecting a missing work share."))
+                    }
                     guard !Task.isCancelled, self.running, self.generation == token else { break }
-                    self.onStatus?(.init(phase: connected ? .active : .blocked, message: connected ? "A missing work share reconnected." : "Share connection did not complete; retry scheduled. VPN sign-in may be needed."))
+                    self.onStatus?(Self.status(after: result))
                 }
             }
             guard self.generation == token else { return }
             self.checkTask = nil
             if self.checkAgain { self.checkAgain = false; self.networkChanged() }
+        }
+    }
+
+    /// No request is made during the failure cooldown, so that shows as Waiting.
+    nonisolated static func status(after result: ShareConnectResult) -> FeatureRuntime {
+        switch result {
+        case .connected: .init(phase: .active, message: "A missing work share reconnected.")
+        case .failed: .init(phase: .blocked, message: "Share connection did not complete; retry scheduled. VPN sign-in may be needed.")
+        case .coolingDown(let until):
+            .init(phase: .waiting, message: "The last connection attempt failed; next try after \(until.formatted(date: .omitted, time: .shortened)).", quiet: true)
         }
     }
 

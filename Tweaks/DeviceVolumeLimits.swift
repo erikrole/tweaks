@@ -105,6 +105,28 @@ struct ChannelVolumeLimitEnforcer {
     }
 }
 
+/// The Core Audio calls the limits make. Tests inject one, so no real device's
+/// volume, mute state or listeners change.
+struct AudioLimitBackend {
+    typealias Listen = (AudioObjectID, AudioObjectPropertyAddress, DispatchQueue, @escaping AudioObjectPropertyListenerBlock) -> OSStatus
+    var defaultDevice: () -> AudioDeviceID? = { OutputAudio.defaultDevice() }
+    var describe: (AudioDeviceID) -> AudioOutputDevice? = { AudioDeviceAccess.describe($0) }
+    var outputs: () -> [AudioOutputDevice] = { AudioDeviceAccess.outputs() }
+    var volumeElements: (AudioDeviceID) -> [UInt32] = { OutputAudio.volumeElements($0) }
+    var volumes: (AudioDeviceID) -> [UInt32: Float]? = { OutputAudio.volumes(device: $0) }
+    var capVolume: (Float, AudioDeviceID) -> Bool = { OutputAudio.capVolume($0, device: $1) }
+    /// True only when the mute state reads back as requested.
+    var setMuted: (Bool, AudioDeviceID) -> Bool = { OutputAudio.setMuted($0, device: $1) }
+    var addListener: Listen = { object, address, queue, block in
+        var address = address
+        return AudioObjectAddPropertyListenerBlock(object, &address, queue, block)
+    }
+    var removeListener: Listen = { object, address, queue, block in
+        var address = address
+        return AudioObjectRemovePropertyListenerBlock(object, &address, queue, block)
+    }
+}
+
 @MainActor
 @Observable
 final class DeviceVolumeLimits {
@@ -115,13 +137,23 @@ final class DeviceVolumeLimits {
     private(set) var status = "Set a limit for each output device you use."
     private(set) var wakeMaximum: Float
     var onAction: ((String) -> Void)?
+    /// How long after waking without an output a newly available one still gets the wake limit.
+    static let wakeOutputWindow: TimeInterval = 30
     private let defaults: UserDefaults
+    @ObservationIgnored private let audio: AudioLimitBackend
     private let queue = DispatchQueue(label: "Tweaks.audio-limits")
     private var active = false
     private var current: AudioOutputDevice?
     private var listenedDevice: AudioDeviceID?
     private var listenedElements: [UInt32] = []
     private var enforcer = ChannelVolumeLimitEnforcer()
+    /// A failed default-output listener (until stop) or a failed per-device
+    /// listener/mute (until the next device change). Never shown as Ready.
+    private var systemProblem: String?
+    private var deviceProblem: String?
+    /// Bumped by every wake and cancellation; a stale wake retry does nothing.
+    private(set) var wakeGeneration = 0
+    @ObservationIgnored private var wakeWait: AudioObjectPropertyListenerBlock?
     @ObservationIgnored private lazy var defaultListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
         Task { @MainActor in self?.deviceChanged() }
     }
@@ -129,8 +161,9 @@ final class DeviceVolumeLimits {
         Task { @MainActor in self?.enforce() }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, audio: AudioLimitBackend = AudioLimitBackend()) {
         self.defaults = defaults
+        self.audio = audio
         let saved = defaults.object(forKey: "audioWakeMaximum") as? Float ?? WakeVolume.cap
         wakeMaximum = saved.isFinite ? min(1, max(0, saved)) : WakeVolume.cap
         rules = defaults.data(forKey: "deviceVolumeRules").flatMap { try? JSONDecoder().decode([String: DeviceVolumeRule].self, from: $0) } ?? [:]
@@ -148,8 +181,59 @@ final class DeviceVolumeLimits {
         min(defaultMaximum, deviceMaximum ?? defaultMaximum)
     }
 
+    /// With no readable output at wake, reports Waiting and retries once when the
+    /// default output changes within `wakeOutputWindow`. A later wake or
+    /// `cancelWakeWait()` replaces the pending retry; retries never stack.
     func applyWakeLimit(deviceLimitsEnabled: Bool) {
-        guard let id = OutputAudio.defaultDevice(), let device = AudioDeviceAccess.describe(id) else { return }
+        cancelWakeWait()
+        guard let id = audio.defaultDevice(), let device = audio.describe(id) else {
+            waitForWakeOutput(deviceLimitsEnabled: deviceLimitsEnabled)
+            return
+        }
+        limitAfterWake(id, device: device, deviceLimitsEnabled: deviceLimitsEnabled)
+    }
+
+    func cancelWakeWait() {
+        wakeGeneration += 1
+        guard let block = wakeWait else { return }
+        wakeWait = nil
+        _ = audio.removeListener(AudioObjectID(kAudioObjectSystemObject), Self.defaultAddress, queue, block)
+    }
+
+    var isWaitingForWakeOutput: Bool { wakeWait != nil }
+
+    private func waitForWakeOutput(deviceLimitsEnabled: Bool) {
+        let generation = wakeGeneration
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            Task { @MainActor in self?.wakeOutputChanged(generation: generation, deviceLimitsEnabled: deviceLimitsEnabled) }
+        }
+        guard audio.addListener(AudioObjectID(kAudioObjectSystemObject), Self.defaultAddress, queue, block) == noErr else {
+            wakeStatus = .init(phase: .blocked, message: "No output device was available after wake, and macOS couldn't report a new one.")
+            return
+        }
+        wakeWait = block
+        wakeStatus = .init(phase: .waiting, message: "Waiting for an output device after wake.")
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.wakeOutputWindow) { [weak self] in
+            MainActor.assumeIsolated { self?.wakeOutputTimedOut(generation: generation) }
+        }
+        // The output may have appeared before the listener was registered.
+        wakeOutputChanged(generation: generation, deviceLimitsEnabled: deviceLimitsEnabled)
+    }
+
+    func wakeOutputChanged(generation: Int, deviceLimitsEnabled: Bool) {
+        guard generation == wakeGeneration, wakeWait != nil,
+              let id = audio.defaultDevice(), let device = audio.describe(id) else { return }
+        cancelWakeWait()
+        limitAfterWake(id, device: device, deviceLimitsEnabled: deviceLimitsEnabled)
+    }
+
+    func wakeOutputTimedOut(generation: Int) {
+        guard generation == wakeGeneration, wakeWait != nil else { return }
+        cancelWakeWait()
+        wakeStatus = .init(phase: .waiting, message: "No output device appeared after wake; the limit applies at the next wake.")
+    }
+
+    private func limitAfterWake(_ id: AudioDeviceID, device: AudioOutputDevice, deviceLimitsEnabled: Bool) {
         guard device.supportsVolume else {
             // Nothing to lower: the same devices the per-device limits leave alone.
             wakeStatus = .init(phase: .ready, message: "\(device.name) uses its own hardware volume control; left alone after wake.")
@@ -157,15 +241,15 @@ final class DeviceVolumeLimits {
         }
         let limit = Self.wakeLimit(defaultMaximum: wakeMaximum, deviceMaximum: deviceLimitsEnabled ? rules[device.id]?.maximum : nil)
         var wakeEnforcer = ChannelVolumeLimitEnforcer()
-        if let result = wakeEnforcer.enforce(maximum: limit, read: { OutputAudio.volumes(device: id) },
-                                             write: { OutputAudio.capVolume($0, device: id) }) {
+        if let result = wakeEnforcer.enforce(maximum: limit, read: { [audio] in audio.volumes(id) },
+                                             write: { [audio] in audio.capVolume($0, id) }) {
             report(result, name: device.name)
         } else if wakeEnforcer.verifiedWithinLimit {
             wakeStatus = .init(phase: .ready, message: "After wake, \(device.name) was already within the volume limit.")
         }
     }
 
-    func refreshDevices() { devices = AudioDeviceAccess.outputs() }
+    func refreshDevices() { devices = audio.outputs() }
 
     func setRule(_ rule: DeviceVolumeRule?, for uid: String) {
         rules[uid] = rule.map { DeviceVolumeRule(name: $0.name, maximum: min(1, max(0, $0.maximum)), muteOnSwitchAway: $0.muteOnSwitchAway) }
@@ -177,8 +261,8 @@ final class DeviceVolumeLimits {
     func start() {
         guard !active else { return }
         active = true
-        var address = Self.defaultAddress
-        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, defaultListener)
+        systemProblem = audio.addListener(AudioObjectID(kAudioObjectSystemObject), Self.defaultAddress, queue, defaultListener) == noErr
+            ? nil : "macOS can't report output changes; limits apply only when Tweaks checks."
         // Starting is not a device transition, so it must not mute a current output.
         current = nil
         deviceChanged()
@@ -187,10 +271,13 @@ final class DeviceVolumeLimits {
     func stop() {
         guard active else { return }
         active = false
-        var address = Self.defaultAddress
-        AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, defaultListener)
+        if systemProblem == nil {
+            _ = audio.removeListener(AudioObjectID(kAudioObjectSystemObject), Self.defaultAddress, queue, defaultListener)
+        }
         detach()
         current = nil
+        systemProblem = nil
+        deviceProblem = nil
     }
 
     private static var defaultAddress: AudioObjectPropertyAddress {
@@ -200,63 +287,80 @@ final class DeviceVolumeLimits {
     private func detach() {
         if let listenedDevice {
             for element in listenedElements {
-                var address = OutputAudio.volumeAddress(element: element)
-                AudioObjectRemovePropertyListenerBlock(listenedDevice, &address, queue, volumeListener)
+                _ = audio.removeListener(listenedDevice, OutputAudio.volumeAddress(element: element), queue, volumeListener)
             }
         }
         listenedDevice = nil
         listenedElements = []
     }
 
-    private func deviceChanged() {
+    /// Called from the default-output listener; internal so tests can drive a switch.
+    func deviceChanged() {
         guard active else { return }
         let previous = current
         detach()
         refreshDevices()
-        guard let id = OutputAudio.defaultDevice(), let next = AudioDeviceAccess.describe(id) else { statusPhase = .waiting; status = "Waiting for an output device."; return }
+        deviceProblem = nil
+        guard let id = audio.defaultDevice(), let next = audio.describe(id) else { publish(.waiting, "Waiting for an output device."); return }
         current = next
-        statusPhase = rules[next.id] == nil ? .waiting : .ready
-        status = rules[next.id] == nil ? "No enabled device limit for \(next.name)." : "Checking \(next.name) against its limit."
+        publish(.working, "Checking \(next.name).")
         enforcer.reset()
-        if let previous, previous.id != next.id, rules[previous.id]?.muteOnSwitchAway == true {
-            OutputAudio.setMuted(true, device: id)
+        if let previous, previous.id != next.id, rules[previous.id]?.muteOnSwitchAway == true, !audio.setMuted(true, id) {
+            let message = "Couldn't mute \(next.name) after switching from \(previous.name)."
+            deviceProblem = message
+            onAction?(message)
         }
         if next.supportsVolume {
-            listenedElements = OutputAudio.volumeElements(id)
-            for element in listenedElements {
-                var address = OutputAudio.volumeAddress(element: element)
-                AudioObjectAddPropertyListenerBlock(id, &address, queue, volumeListener)
-            }
             listenedDevice = id
+            for element in audio.volumeElements(id) {
+                if audio.addListener(id, OutputAudio.volumeAddress(element: element), queue, volumeListener) == noErr {
+                    listenedElements.append(element)
+                } else if deviceProblem == nil {
+                    deviceProblem = "macOS can't report \(next.name)'s volume changes; its limit applies only when Tweaks checks."
+                }
+            }
         }
         enforce()
     }
 
+    /// Recomputes the current output's status on every call, including after a
+    /// rule change, so another device's earlier result never stays visible.
     private func enforce() {
-        guard active, let current, OutputAudio.defaultDevice() == current.device,
-              let rule = rules[current.id] else { return }
+        guard active, let current, audio.defaultDevice() == current.device else { return }
+        guard let rule = rules[current.id] else {
+            publish(.waiting, "No enabled device limit for \(current.name).")
+            return
+        }
         guard current.supportsVolume else {
-            statusPhase = .blocked
-            status = "\(current.name) uses its own hardware volume control."
+            publish(.blocked, "\(current.name) uses its own hardware volume control.")
             return
         }
         guard let result = enforcer.enforce(maximum: rule.maximum,
-                                           read: { OutputAudio.volumes(device: current.device) },
-                                           write: { OutputAudio.capVolume($0, device: current.device) }) else {
+                                           read: { [audio] in audio.volumes(current.device) },
+                                           write: { [audio] in audio.capVolume($0, current.device) }) else {
             if enforcer.verifiedWithinLimit {
-                statusPhase = .ready
-                status = "\(current.name) is within its volume limit; no change needed."
+                publish(.ready, "\(current.name) is within its volume limit; no change needed.")
             }
             return
         }
-        statusPhase = result.phase
-        switch result {
-        case .applied(let value): status = "Set \(current.name) to \(Int(value * 100))%, within its limit."
-        case .rounded(let value): status = "\(current.name) reported \(Int(value * 100))%, above its limit. Use its hardware control."
-        case .failed: status = "macOS couldn't change \(current.name)'s volume. Use its hardware control."
-        case .unverified: status = "Could not verify \(current.name)'s volume after setting its limit."
+        let message = switch result {
+        case .applied(let value): "Set \(current.name) to \(Int(value * 100))%, within its limit."
+        case .rounded(let value): "\(current.name) reported \(Int(value * 100))%, above its limit. Use its hardware control."
+        case .failed: "macOS couldn't change \(current.name)'s volume. Use its hardware control."
+        case .unverified: "Could not verify \(current.name)'s volume after setting its limit."
         }
-        onAction?(status)
+        publish(result.phase, message)
+        onAction?(message)
+    }
+
+    private func publish(_ phase: FeatureRuntime.Phase, _ message: String) {
+        (statusPhase, status) = Self.status(phase: phase, message: message, problem: systemProblem ?? deviceProblem)
+    }
+
+    /// A failed listener or mute keeps the feature Blocked, whatever the volume check found.
+    static func status(phase: FeatureRuntime.Phase, message: String, problem: String?) -> (FeatureRuntime.Phase, String) {
+        guard let problem else { return (phase, message) }
+        return (.blocked, "\(message) \(problem)")
     }
 
     /// A wake result belongs to the wake limit alone; the device-limit status keeps

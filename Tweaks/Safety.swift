@@ -63,11 +63,22 @@ enum OpenFiles {
         return String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
+    /// Whether a failed libproc read (its `errno`) may be skipped. A process that exited
+    /// (ESRCH), a descriptor closed meanwhile (EBADF), and processes or descriptors that
+    /// aren't ours to inspect (EPERM/EACCES: other users, root, protected data) are
+    /// skipped; treating those as unknown would make every file read as in use. Any
+    /// other failure leaves the scan incomplete.
+    static func inspectionMaySkip(errno code: Int32) -> Bool {
+        code == 0 || code == ESRCH || code == EBADF || code == EPERM || code == EACCES
+    }
+
     /// PIDs (other than Tweaks) with an open file on `path`'s volume (`volume`) or on
     /// `path` itself. nil when the target can't be read or the process list is incomplete.
+    /// A file that no longer exists has no users; any other stat failure is unknown.
     private static func scan(_ path: String, volume: Bool) -> [pid_t]? {
         var target = stat()
-        guard stat(path, &target) == 0 else { return volume ? nil : [] }
+        errno = 0
+        guard stat(path, &target) == 0 else { return !volume && (errno == ENOENT || errno == ENOTDIR) ? [] : nil }
         let count = proc_listallpids(nil, 0)
         guard count > 0 else { return nil }
         var pids = [pid_t](repeating: 0, count: Int(count) + 64)
@@ -77,21 +88,35 @@ enum OpenFiles {
         var users: [pid_t] = []
         for pid in pids.prefix(listed) where pid > 0 && pid != own {
             guard !skipsInspection(name(of: pid)) else { continue }
+            errno = 0
             let size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
-            guard size > 0 else { continue } // gone, or not ours to inspect
+            guard size > 0 else {
+                // Gone, or not ours to inspect; any other failure leaves the scan incomplete.
+                guard inspectionMaySkip(errno: errno) else { return nil }
+                continue
+            }
             var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(size) / MemoryLayout<proc_fdinfo>.size + 16)
+            errno = 0
             let got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count * MemoryLayout<proc_fdinfo>.size))
-            guard got > 0 else { continue }
+            guard got > 0 else {
+                guard inspectionMaySkip(errno: errno) else { return nil }
+                continue
+            }
             // A full buffer means descriptors opened since the size query may be missing.
             guard Int(got) < fds.count * MemoryLayout<proc_fdinfo>.size else { return nil }
-            let uses = fds.prefix(Int(got) / MemoryLayout<proc_fdinfo>.size).contains { fd in
-                guard fd.proc_fdtype == PROX_FDTYPE_VNODE else { return false }
+            var uses = false
+            for fd in fds.prefix(Int(got) / MemoryLayout<proc_fdinfo>.size) where fd.proc_fdtype == PROX_FDTYPE_VNODE {
                 var info = vnode_fdinfo()
-                guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEINFO, &info,
-                                     Int32(MemoryLayout<vnode_fdinfo>.size)) == MemoryLayout<vnode_fdinfo>.size else { return false }
+                errno = 0
+                let read = proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEINFO, &info, Int32(MemoryLayout<vnode_fdinfo>.size))
+                guard read == MemoryLayout<vnode_fdinfo>.size else {
+                    // A short read, or an error other than exited/closed/protected, is unknown.
+                    guard read <= 0, inspectionMaySkip(errno: errno) else { return nil }
+                    continue
+                }
                 let stat = info.pvi.vi_stat
-                return UInt64(bitPattern: Int64(stat.vst_dev)) == UInt64(bitPattern: Int64(target.st_dev))
-                    && (volume || stat.vst_ino == target.st_ino)
+                if UInt64(bitPattern: Int64(stat.vst_dev)) == UInt64(bitPattern: Int64(target.st_dev))
+                    && (volume || stat.vst_ino == target.st_ino) { uses = true; break }
             }
             if uses { users.append(pid) }
         }

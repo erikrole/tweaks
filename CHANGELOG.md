@@ -1,5 +1,59 @@
 # Changelog
 
+## Unreleased
+
+The remaining findings from the independent review of 0.1.14:
+
+- **Remind me to reconnect GlobalProtect** is now off unless you turned it on. If
+  you never touched the switch, the reminder stops until you enable it.
+- Unzip: a damaged, empty or unsafe archive, or one that takes over two minutes, is
+  reported and kept instead of failing silently. The file extracted from a
+  single-item archive is no longer treated as a new download.
+- Calendar invites: a missing Fantastical, an unreadable invite or a failed launch is
+  reported. An invite that changes while opening is kept and opened again.
+- Duplicate downloads: when the review list is full (100), a new duplicate is
+  reported instead of dropped. Updates wait while a duplicate is being trashed.
+- Open-file checks: a process or file that can't be fully inspected, for a reason
+  other than permissions or having exited, counts as "in use".
+- Keep Awake: Away's dimmer no longer dims or reports activity at the lock screen,
+  including after a relaunch or a wake that is still locked. If macOS refuses the
+  power hold, Settings shows Blocked and the status line says so. The ending-soon
+  heads-up names the shortcut only when it registered.
+- Stay awake while rendering shows Blocked, and retries, if macOS refuses the hold.
+- Sleep: eject before sleep has a 12-second limit and the share check an 8-second
+  limit; anything not finished is left connected. The wake notice names every drive
+  left connected with its own reason.
+- Work shares: after a failed connection the status shows Waiting with the time of
+  the next try, without "Connecting". A port in the share address is used for the
+  reachability check.
+- Ethernet handoff: if Wi-Fi, the dock or the routes change during its checks,
+  Wi-Fi is left as it is. A later docking can hand off again once the dock has been
+  away for about a minute.
+- Device volume limits: removing a device's limit updates its status at once; a
+  failed volume watch or mute-on-switch shows Blocked. Wake volume limit: with no
+  output at wake, Tweaks waits up to 30 seconds and applies the limit when one
+  appears.
+- Caps Lock: a keyboard that refuses the change shows Blocked; a failed restore
+  stays visible and is retried after wake.
+- Block Music launch: turning it off cancels a pending block.
+- Green button: a window an app caps below full size restores on the second click;
+  a click that can't change the window goes to macOS.
+- Shortcuts banners: only the "Running" banner is dismissed; errors stay. Clear
+  Notifications checks again briefly for stacks that reveal more.
+- Window layouts: a window whose minimized or full-screen state can't be read is
+  left alone.
+- Notices now appear while Tweaks is in front; notification failures are recorded
+  in Recent actions.
+- Link cleaning: Amazon rules apply only on Amazon storefronts and remove only
+  `ref` and `ref_`, so filters such as `refinements` stay. Excluded sites match with
+  a trailing dot. A copy with a format Tweaks can't read is left unchanged.
+- Finder: Copy Path copies the items the menu was opened for, and a volume or share
+  root is copied as its full path instead of nothing. Inspect Media shows
+  Unreadable and retries when the media reader can't load.
+- Send to Overcast: a file is confirmed only after it was handed to Overcast; the
+  same file selected twice is refused.
+- Launch at Login: a login item already waiting for approval is kept on first launch.
+
 ## 0.1.15 — 2026-12-12
 
 From an independent review of 0.1.14:

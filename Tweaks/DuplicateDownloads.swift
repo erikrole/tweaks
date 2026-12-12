@@ -78,12 +78,24 @@ final class DuplicateReview {
     private(set) var busy = false
     private(set) var status = "New duplicates appear here. Nothing is trashed automatically."
     var onAction: ((String) -> Void)?
+    static let capacity = 100
+    private let notify: (String, String) -> Void
+
+    init(notify: @escaping (String, String) -> Void = { Notifier.post(title: $0, body: $1) }) {
+        self.notify = notify
+    }
 
     func add(_ match: DuplicateMatch) {
-        guard !matches.contains(where: { $0.id == match.id }), matches.count < 100 else { return }
+        guard !matches.contains(where: { $0.id == match.id }) else { return }
+        guard matches.count < Self.capacity else {
+            // Automatic processing was already skipped for this file; say so instead of dropping it.
+            status = "The review list is full (\(Self.capacity)). \(match.newFile.lastPathComponent) was kept in Downloads but not listed. Review or clear the list to see new duplicates."
+            onAction?(status)
+            return
+        }
         matches.append(match)
         status = "\(matches.count) duplicate download(s) waiting for review."
-        Notifier.post(title: "Duplicate download found", body: "\(match.newFile.lastPathComponent) matches an existing file. Review it in Tweaks.")
+        notify("Duplicate download found", "\(match.newFile.lastPathComponent) matches an existing file. Review it in Tweaks.")
     }
 
     func keep(_ match: DuplicateMatch) {

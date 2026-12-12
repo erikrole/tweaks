@@ -27,7 +27,11 @@ public enum OvercastUploadRequest {
         for item in query {
             guard item.name == "file", let path = item.value, path.hasPrefix("/"),
                   !path.contains("\0"), path.utf8.count <= 4096 else { return nil }
-            let file = URL(fileURLWithPath: path).standardizedFileURL
+            // Finder's menu path builds this request, so parsing must stay lexical:
+            // without a hint the initializer stats the path to learn whether it is a
+            // directory, and `standardizedFileURL` consults the disk for /private.
+            // The host revalidates each file (regular file, same identity) before use.
+            let file = URL(fileURLWithPath: path, isDirectory: false).standardized
             guard extensions.contains(file.pathExtension.lowercased()), seen.insert(file.path).inserted else { return nil }
             result.append(file)
         }

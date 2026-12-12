@@ -57,6 +57,17 @@ access to their normal caches/test services; a sandbox denial is not a test resu
 - Window layout AX calls run on a dedicated serial queue, with bounded messaging
   timeouts and cancellation. Match the exact display arrangement and a unique
   app/window fingerprint; persist no raw window titles or document paths.
+- Sleep handlers stay synchronous (the Mac may sleep when the observer returns) but
+  wait on a worker for a fixed budget: `SleepEjector.sleepBudget` and
+  `ShareSleepManager.sleepBudget`. After the budget nothing new is ejected or
+  unmounted. Keep their sum well under macOS's sleep allowance.
+- `OpenFiles` skips only exited processes, closed descriptors and permission errors
+  (`inspectionMaySkip`); any other failed read makes the scan "in use". Root-owned
+  processes always fail with a permission error, so never treat that as unknown.
+- A single extracted item is registered in `DownloadPublications` before it becomes
+  visible, so the watcher never processes Tweaks' own output. A `quiet`
+  `FeatureRuntime` is shown in Settings but never recorded in Recent actions.
+- The VPN reminder is opt-in (`Tweak.defaultEnabled`).
 - Share identity goes through `ShareAddress.isSameShare` (server equivalence plus
   share path); never match by share name alone, except for the one case in
   `ShareMounter.mount` where macOS itself reported the share connected. Share
@@ -154,7 +165,7 @@ access to their normal caches/test services; a sandbox denial is not a test resu
 - Away uses its display-sleep hold without synthetic user activity when the
   screen saver is explicitly disabled. Preserve the activity assertion when
   the screen saver is enabled or its configuration is unknown.
-- Away never dims while another process (not Tweaks, not `caffeinate`) holds
+- Away never dims on idle while another process (not Tweaks, not `caffeinate`) holds
   `PreventUserIdleDisplaySleep`/`NoDisplaySleepAssertion`; Chromium uses the latter.
   At the lock screen Away downgrades to a system-sleep hold. The running session is
   saved under `keepAwakeSavedSession`; only app termination keeps it
@@ -169,7 +180,9 @@ access to their normal caches/test services; a sandbox denial is not a test resu
   keeps the running session's end. Tests must not start a real session (it takes a
   power assertion and a status item); test those seams and `PanelModel` instead.
   A switch to Away also keeps `onlyOnPower`, and the dimmer starts only through
-  `dimmerMayRun` (a live, unpaused Away session). Panel Dim now keeps the running end
+  `KeepAwake.syncDimmer` (`dimmerMayRun`, plus `dimmerPaused` for lock and sleep;
+  `KeepAwake` owns that state, the dimmer has no lock observers). An explicit Dim now
+  is a user command and dims even under another app's display hold. Panel Dim now keeps the running end
   unless an end was picked in that panel. A link parameter named without a value is
   present and empty (`linkValue`), so the link is refused.
   Panel arrows select only the visible mode cards. Settings no longer offers a menu-bar

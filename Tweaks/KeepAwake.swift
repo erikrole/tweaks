@@ -105,8 +105,12 @@ final class KeepAwake {
     private var watcher = JobWatcher()
     @ObservationIgnored private let dimmer = IdleDimmer()
     /// Locked or switched away: Away lets the display sleep but keeps the Mac awake.
+    /// The one record of lock and sleep state; the dimmer is told, never asked.
     private var screenLocked = false
+    private var systemAsleep = false
     private var lockObservers: [(NotificationCenter, NSObjectProtocol)] = []
+    /// macOS refused the power assertion for the running session, so nothing holds the Mac awake.
+    private(set) var holdFailed = false
 
     /// What a relaunch (reinstall, update, crash) needs to pick a session back up.
     struct Saved: Codable, Equatable {
@@ -144,7 +148,7 @@ final class KeepAwake {
         if case .done = until { watcher = JobWatcher() }
         observeLock()
         applyAssertion()
-        if dimsWhenIdle { dimmer.start() } else { dimmer.stop() }
+        syncDimmer()
         save()
         showStatusItem()
         if announce { HUD.show(statusLine, symbol: symbol) }
@@ -197,7 +201,7 @@ final class KeepAwake {
     func startAway(until: Until = .indefinitely, dimNow: Bool = false) {
         start(until, onlyOnPower: session?.onlyOnPower, dimsWhenIdle: true, announce: !dimNow)
         // `start` may already have ended the session (battery floor) or paused it on battery.
-        if dimNow, Self.dimmerMayRun(for: session) { dimmer.start(dimNow: true) }
+        if dimNow { syncDimmer(dimNow: true) }
     }
 
     /// The dimmer belongs to a live Away session that isn't paused on battery; its
@@ -205,6 +209,17 @@ final class KeepAwake {
     static func dimmerMayRun(for session: Session?) -> Bool {
         guard let session else { return false }
         return session.dimsWhenIdle && !session.pausedOnBattery
+    }
+
+    /// A running dimmer stands down (no dimming, no activity declarations) while the
+    /// screen is locked, the session is switched away, or the Mac is asleep.
+    static func dimmerPaused(locked: Bool, asleep: Bool) -> Bool { locked || asleep }
+
+    /// Every dimmer start, stop and pause goes through here, from the current session
+    /// and the one lock/sleep record.
+    private func syncDimmer(dimNow: Bool = false) {
+        guard Self.dimmerMayRun(for: session) else { return dimmer.stop() }
+        dimmer.start(paused: Self.dimmerPaused(locked: screenLocked, asleep: systemAsleep), dimNow: dimNow)
     }
 
     /// Screen stays on, for renders and anything you want to watch.
@@ -215,7 +230,7 @@ final class KeepAwake {
     /// Dims the screen now and keeps the Mac awake and unlocked (Away mode).
     func sleepDisplayNow() {
         if session?.dimsWhenIdle == true {
-            if Self.dimmerMayRun(for: session) { dimmer.start(dimNow: true) }
+            syncDimmer(dimNow: true)
         } else { startAway(until: Self.awayEnd(switchingFrom: session), dimNow: true) }
     }
 
@@ -248,12 +263,32 @@ final class KeepAwake {
         if IOPMAssertionCreateWithName(type as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                        "Keep Awake (Tweaks)" as CFString, &assertion) != kIOReturnSuccess {
             assertion = 0
+            // Tried again on the next lock, unlock, wake or power change, and on a restart.
+            holdFailed = true
+            onAction?("Keep Awake: macOS refused the power assertion; the Mac can sleep.")
         }
     }
 
+    /// Also clears a failure: a released or paused session holds nothing on purpose.
     private func releaseAssertion() {
         if assertion != 0 { IOPMAssertionRelease(assertion) }
         assertion = 0
+        holdFailed = false
+    }
+
+    /// Settings status for a running session. A refused power assertion is Blocked,
+    /// never Active; a session paused on battery holds nothing on purpose.
+    static func runtime(for session: Session, holdFailed: Bool, statusLine: String) -> FeatureRuntime {
+        if session.pausedOnBattery { return .init(phase: .paused, message: statusLine) }
+        if holdFailed { return .init(phase: .blocked, message: statusLine) }
+        return .init(phase: .active, message: statusLine)
+    }
+
+    /// The ending-soon heads-up names the shortcut only when the switch is on and the
+    /// shortcut actually registered; a saved but unregistered one can't add an hour.
+    static func extendHintLabel(switchOn: Bool, shortcutLabel: String?, registered: Bool) -> String? {
+        guard switchOn, registered else { return nil }
+        return shortcutLabel
     }
 
     /// Away at the lock screen holds only the Mac awake, so the lit lock screen can go
@@ -278,15 +313,31 @@ final class KeepAwake {
                 }
                 lockObservers.append((center, token))
             }
+            for (name, asleep) in [(NSWorkspace.willSleepNotification, true), (NSWorkspace.didWakeNotification, false)] {
+                let token = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.setSystemAsleep(asleep) }
+                }
+                lockObservers.append((workspace, token))
+            }
         }
         // Away can start (or resume after a relaunch) while the screen is already locked.
         screenLocked = Self.isScreenLocked()
+        systemAsleep = false
     }
 
     private func setScreenLocked(_ locked: Bool) {
         guard locked != screenLocked else { return }
         screenLocked = locked
         if session?.dimsWhenIdle == true { applyAssertion() }
+        syncDimmer()
+    }
+
+    /// A wake can land at the lock screen, so the lock is read again before the dimmer resumes.
+    private func setSystemAsleep(_ asleep: Bool) {
+        systemAsleep = asleep
+        if asleep { return syncDimmer() }
+        let locked = Self.isScreenLocked()
+        if locked != screenLocked { setScreenLocked(locked) } else { syncDimmer() }
     }
 
     static func isScreenLocked() -> Bool {
@@ -558,7 +609,7 @@ final class KeepAwake {
             session = current
             applyAssertion()
             // Away's activity declarations would also keep a paused Mac awake on battery.
-            if current.dimsWhenIdle { shouldPause ? dimmer.stop() : dimmer.start() }
+            syncDimmer()
             HUD.show(shouldPause ? "On battery · Keep Awake paused" : "Plugged in · Keep Awake resumed",
                      symbol: shouldPause ? "pause.circle.fill" : symbol)
         }
@@ -598,6 +649,11 @@ final class KeepAwake {
     }
 
     var statusLine: String {
+        guard session != nil, holdFailed else { return sessionLine }
+        return "\(sessionLine) · macOS refused the hold, so the Mac can sleep"
+    }
+
+    private var sessionLine: String {
         guard let session else { return "Not keeping awake" }
         if session.until == .indefinitely {
             let mode = session.dimsWhenIdle ? "Away" : (session.keepsDisplayOn ? "Screen stays on" : "Awake")

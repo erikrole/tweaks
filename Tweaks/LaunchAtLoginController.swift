@@ -111,7 +111,11 @@ enum LaunchAtLoginPolicy {
         switch serviceStatus {
         case .enabled:
             return true
-        case .notRegistered, .requiresApproval:
+        case .requiresApproval:
+            // Registered and waiting for the user in Login Items. Keep it and show the
+            // approval action; unregistering would discard the pending request.
+            return true
+        case .notRegistered:
             return false
         case .notFound:
             return nil

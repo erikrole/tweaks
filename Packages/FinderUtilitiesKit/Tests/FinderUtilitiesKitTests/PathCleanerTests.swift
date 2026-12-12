@@ -39,6 +39,26 @@ struct PathCleanerTests {
         #expect(c.clean(path: nfd) == "Foo.mov")
     }
 
+    // Review finding 42: a root that shortens to nothing keeps its full path.
+    @Test(arguments: [
+        "/Volumes",
+        "/Volumes/Untitled",
+        "/Volumes/Untitled/",
+        "/Volumes/users/shares",
+        "/Users/erik/Library/CloudStorage/GoogleDrive-erik@example.com",
+    ])
+    func rootsNeverShortenToAnEmptyString(path: String) {
+        let expected = PathCleaner.normalize(path)
+        #expect(cleaner.clean(path: path) == expected)
+        #expect(!cleaner.clean(path: path).isEmpty)
+    }
+
+    @Test func multiSelectionWithAVolumeRootKeepsEveryLine() {
+        let urls = [URL(fileURLWithPath: "/Volumes/Untitled", isDirectory: true),
+                    URL(fileURLWithPath: "/Volumes/Untitled/Clip.mov", isDirectory: false)]
+        #expect(cleaner.clean(urls) == "/Volumes/Untitled\nClip.mov")
+    }
+
     @Test func multipleURLsAreNewlineJoinedInOrder() {
         let urls = [URL(fileURLWithPath: "/Volumes/users/shares/Media/B.mov"),
                     URL(fileURLWithPath: "/Volumes/users/shares/Media/A.mov")]

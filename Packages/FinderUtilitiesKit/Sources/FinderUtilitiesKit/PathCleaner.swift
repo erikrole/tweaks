@@ -32,7 +32,10 @@ public struct PathCleaner: Sendable {
             // Local and iCloud paths are returned as the full POSIX path.
             return normalized
         }
-        return parts.joined(separator: "/")
+        // A volume, share or cloud root has nothing left to show once shortened.
+        // Copying an empty line would look like a failed copy, so keep the full path.
+        let shortened = parts.joined(separator: "/")
+        return shortened.isEmpty ? normalized : shortened
     }
 
     /// Cleans several URLs, one per line, preserving selection order.

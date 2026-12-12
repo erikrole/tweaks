@@ -3,11 +3,12 @@ import FinderUtilitiesKit
 import WebKit
 
 enum OvercastUploadError: LocalizedError {
-    case unavailable(String), changed(String)
+    case unavailable(String), changed(String), duplicate(String)
     var errorDescription: String? {
         switch self {
         case .unavailable(let name): "\(name) must be a downloaded, readable MP3 or M4A file between 1 byte and 1 GB."
         case .changed(let name): "\(name) changed. Close this window and select the finished file again."
+        case .duplicate(let name): "\(name) is selected more than once. Close this window and select each file once."
         }
     }
 }
@@ -24,6 +25,20 @@ struct OvercastAudioFile: Sendable {
             throw OvercastUploadError.unavailable(url.lastPathComponent)
         }
         return Self(url: url, version: version)
+    }
+
+    /// Finder requests are parsed lexically, so two spellings of one path (for example
+    /// with and without /private) are only recognized here, by file identity.
+    static func readAll(_ urls: [URL]) throws -> [Self] {
+        var files: [Self] = []
+        for url in urls {
+            let file = try read(url)
+            guard !files.contains(where: { $0.version.isSameFile(as: file.version) }) else {
+                throw OvercastUploadError.duplicate(url.lastPathComponent)
+            }
+            files.append(file)
+        }
+        return files
     }
 
     func validate() throws {
@@ -143,10 +158,23 @@ final class OvercastUploadPanel: NSWindowController, NSWindowDelegate, WKNavigat
     private let reloadButton = NSButton(title: "Reload", target: nil, action: nil)
     private let stopButton = NSButton(title: "Stop Upload", target: nil, action: nil)
     private let statusLabel = NSTextField(wrappingLabelWithString: "Loading Overcast…")
+    /// Where the current item is. Only a delivered item can be confirmed: a matching
+    /// link that appears while the file is still being checked must not advance the batch.
+    private enum Stage: Equatable {
+        case idle                  // next probe may open the chooser
+        case choosing              // chooser requested; waiting for WebKit's open panel
+        case validating            // open panel received; file being revalidated
+        case delivered             // file handed to WebKit; next probe starts confirmation
+        case awaitingConfirmation  // only now may a new matching link advance the batch
+    }
+
     private var snapshots: [OvercastAudioFile] = []
     private var index = 0
-    private var submitted = false
-    private var pickerArmed = false
+    private var stage = Stage.idle
+    /// Bumped for every Upload and every finish. Each probe, chooser completion and
+    /// validation captures (batch, index) and is ignored if either has moved on.
+    private var batch = 0
+    private let validateFile: @MainActor (OvercastAudioFile) async throws -> Void
     private var baseline: Set<String> = []
     private var poll: Timer?
     private var deadline = Date.distantFuture
@@ -157,9 +185,11 @@ final class OvercastUploadPanel: NSWindowController, NSWindowDelegate, WKNavigat
     var status: String { statusLabel.stringValue }
 
     init(files: [URL], loadPage: Bool = true, persistent: Bool = true,
-         loadUploads: @escaping (WKWebView) -> Void = { $0.load(URLRequest(url: OvercastPage.uploads)) }) {
+         loadUploads: @escaping (WKWebView) -> Void = { $0.load(URLRequest(url: OvercastPage.uploads)) },
+         validateFile: @escaping @MainActor (OvercastAudioFile) async throws -> Void = { file in try await FileWork.run { try file.validate() } }) {
         self.files = files
         self.loadUploads = loadUploads
+        self.validateFile = validateFile
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = persistent
             ? WKWebsiteDataStore(forIdentifier: UUID(uuidString: "1F8CA918-4FA4-42BC-BF64-9C4CCF30FA33")!)
@@ -250,14 +280,16 @@ final class OvercastUploadPanel: NSWindowController, NSWindowDelegate, WKNavigat
         reloadButton.isEnabled = false
         stopButton.isHidden = false
         statusLabel.stringValue = "Checking selected audio…"
+        batch &+= 1
+        let generation = batch
         let files = files
         Task { @MainActor [weak self] in
             do {
-                let snapshots = try await FileWork.run { try files.map(OvercastAudioFile.read) }
-                guard let self, !self.closed, self.isUploading else { return }
+                let snapshots = try await FileWork.run { try OvercastAudioFile.readAll(files) }
+                guard let self, !self.closed, self.isUploading, self.batch == generation else { return }
                 self.snapshots = snapshots
                 self.index = 0
-                self.submitted = false
+                self.stage = .idle
                 self.deadline = Date().addingTimeInterval(15 * 60)
                 let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated { self?.checkPage() }
@@ -265,7 +297,10 @@ final class OvercastUploadPanel: NSWindowController, NSWindowDelegate, WKNavigat
                 self.poll = timer
                 RunLoop.main.add(timer, forMode: .common)
                 self.checkPage()
-            } catch { self?.finish("\(error.localizedDescription)", confirmed: false) }
+            } catch {
+                guard let self, self.isUploading, self.batch == generation else { return }
+                self.finish("\(error.localizedDescription)", confirmed: false)
+            }
         }
     }
 
@@ -277,6 +312,7 @@ final class OvercastUploadPanel: NSWindowController, NSWindowDelegate, WKNavigat
         }
         guard !probing, !webView.isLoading, OvercastPage.isTrusted(webView.url) else { return }
         probing = true
+        let generation = batch, item = index
         webView.evaluateJavaScript(OvercastPage.probe) { [weak self] value, error in
             guard let self else { return }
             self.probing = false
@@ -291,16 +327,26 @@ final class OvercastUploadPanel: NSWindowController, NSWindowDelegate, WKNavigat
                 }
                 return
             }
+            // A probe started for another batch or item describes a page state that
+            // no longer applies to this one.
+            guard self.batch == generation, self.index == item else { return }
             if page["login"] as? Bool == true {
                 self.finish("Sign in again. Check your Uploads before retrying this selection.", confirmed: false)
                 return
             }
             guard self.index < self.snapshots.count else { return }
             let links = page["links"] as? [[String: String]] ?? []
-            if self.submitted {
+            switch self.stage {
+            case .validating:
+                // Not delivered yet: whatever appears now cannot be this file's upload.
+                self.baseline.formUnion(links.compactMap { $0["href"] })
+            case .delivered:
+                // This probe may have started before delivery; the next one confirms.
+                self.stage = .awaitingConfirmation
+            case .awaitingConfirmation:
                 if OvercastPage.confirms(file: self.snapshots[self.index].url, links: links, excluding: self.baseline) {
                     self.index += 1
-                    self.submitted = false
+                    self.stage = .idle
                     if self.index == self.snapshots.count {
                         self.finish("Uploaded \(self.index) file(s). Open Uploads in the Overcast app to listen.", confirmed: true)
                     } else {
@@ -308,41 +354,47 @@ final class OvercastUploadPanel: NSWindowController, NSWindowDelegate, WKNavigat
                         self.loadUploads(self.webView)
                     }
                 }
-            } else if self.ready && !self.pickerArmed {
+            case .idle where self.ready:
                 self.baseline = Set(links.compactMap { $0["href"] })
-                self.pickerArmed = true
+                self.stage = .choosing
                 self.statusLabel.stringValue = "Uploading \(self.index + 1) of \(self.snapshots.count): \(self.snapshots[self.index].url.lastPathComponent)"
                 self.webView.evaluateJavaScript(OvercastPage.chooseFile) { [weak self] result, error in
-                    guard let self, self.isUploading else { return }
+                    guard let self, self.isUploading, self.batch == generation, self.index == item else { return }
                     if error != nil || result as? Bool != true {
                         self.finish("Overcast's upload control is unavailable. Reload and try again.", confirmed: false)
                     }
                 }
+            case .idle, .choosing:
+                break
             }
         }
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
-        guard !closed, isUploading, pickerArmed, !submitted, index < snapshots.count,
+        guard !closed, isUploading, stage == .choosing, index < snapshots.count,
               frame.isMainFrame, OvercastPage.isUploads(frame.request.url), OvercastPage.isUploads(webView.url) else {
             completionHandler(nil)
             return
         }
-        pickerArmed = false
-        submitted = true // Gates a second panel/probe while validation runs.
+        stage = .validating // Gates a second panel and any confirmation while validation runs.
         let current = snapshots[index]
+        let generation = batch, item = index
+        let validateFile = validateFile
         Task { @MainActor [weak self] in
             do {
-                try await FileWork.run { try current.validate() }
-                guard let self, !self.closed, self.isUploading, OvercastPage.isUploads(webView.url) else {
+                try await validateFile(current)
+                guard let self, !self.closed, self.isUploading, self.batch == generation, self.index == item,
+                      self.stage == .validating, OvercastPage.isUploads(webView.url) else {
                     completionHandler(nil)
                     return
                 }
+                self.stage = .delivered
                 completionHandler([current.url])
             } catch {
                 completionHandler(nil)
-                self?.finish(error.localizedDescription, confirmed: false)
+                guard let self, self.isUploading, self.batch == generation else { return }
+                self.finish(error.localizedDescription, confirmed: false)
             }
         }
     }
@@ -350,7 +402,8 @@ final class OvercastUploadPanel: NSWindowController, NSWindowDelegate, WKNavigat
     private func finish(_ message: String, confirmed: Bool) {
         poll?.invalidate()
         poll = nil
-        pickerArmed = false
+        batch &+= 1
+        stage = .idle
         isUploading = false
         terminalMessage = message
         reloadButton.isEnabled = true
