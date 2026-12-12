@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.14 — 2026-12-11
 
 - Copied links: the parameters that stay are kept byte-for-byte (a kept `%2B`
   used to become `+`). If macOS can't write the cleaned link, the original copy is

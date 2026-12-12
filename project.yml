@@ -31,8 +31,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.erole.Tweaks
         PRODUCT_NAME: Tweaks
-        MARKETING_VERSION: "0.1.13"
-        CURRENT_PROJECT_VERSION: "17"
+        MARKETING_VERSION: "0.1.14"
+        CURRENT_PROJECT_VERSION: "18"
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Tweaks/Info.plist
@@ -127,8 +127,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.erole.Tweaks.FinderSync
         PRODUCT_NAME: TweaksFinderSync
-        MARKETING_VERSION: "0.1.13"
-        CURRENT_PROJECT_VERSION: "17"
+        MARKETING_VERSION: "0.1.14"
+        CURRENT_PROJECT_VERSION: "18"
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: FinderSync/FinderSync.entitlements
         ENABLE_HARDENED_RUNTIME: YES
