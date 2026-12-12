@@ -19,5 +19,6 @@ xcuserdata/
 *.xcresult
 
 # Local agent metadata
-.claude/
+.claude/*
+!.claude/skills/
 
