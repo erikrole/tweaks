@@ -28,6 +28,10 @@ final class AuditRegressionTests: XCTestCase {
         XCTAssertEqual(LinkCleaner.clean("https://example.com/p?sig=ab%2Bcd%3D%3D&fbclid=1&next=%2Fa%3Fb"),
                        "https://example.com/p?sig=ab%2Bcd%3D%3D&next=%2Fa%3Fb")
         XCTAssertEqual(LinkCleaner.clean("https://example.com/?a=1+2&utm_medium=x#frag"), "https://example.com/?a=1+2#frag")
+        // Stray percent signs are normalised by URLComponents, never a trap on the clipboard poll.
+        XCTAssertEqual(LinkCleaner.clean("https://example.com/?q=100%&utm_source=x"), "https://example.com/?q=100%25")
+        XCTAssertEqual(LinkCleaner.clean("https://example.com/?a=%zz&fbclid=1"), "https://example.com/?a=%25zz")
+        XCTAssertEqual(LinkCleaner.clean("https://example.com/?%=1&utm_a=b"), "https://example.com/?%25=1")
         // An encoded parameter name is still recognised.
         XCTAssertEqual(LinkCleaner.clean("https://example.com/?a=1&utm%5Fsource=x"), "https://example.com/?a=1")
     }

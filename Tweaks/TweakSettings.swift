@@ -84,14 +84,14 @@ enum Tweak: String, CaseIterable, Identifiable, Sendable {
         case .unzipDownloads: "Extracts new .zip downloads next to the archive, then moves the zip to the Trash."
         case .quitOnLastWindow: "For the apps listed below."
         case .unmountSharesBeforeSleep: "Unmounts NAS shares as the Mac sleeps so waking on another network doesn't stall, then reconnects them once the server is reachable. A share with an open file, and every share while a render engine is running, stays connected."
-        case .keepAwakeHotKey: "Tap the Keep Awake shortcut to keep the screen on; hold it for Away (awake and unlocked, the screen dims when idle). Tap or hold again to stop. Click the menu bar icon for the panel. Stops itself at 15% battery."
+        case .keepAwakeHotKey: "Tap the Keep Awake shortcut to keep the screen on; hold it for Away (awake and unlocked, the screen dims when idle). Tap again to stop (in the last five minutes of a timed session a tap adds an hour); hold while Away to stop. Click the menu bar icon for the panel. Stops itself at 15% battery."
         case .windowLayouts: "Save a layout for each monitor arrangement. Matching open windows return when that setup reconnects; closed and ambiguous windows stay untouched."
         case .deviceVolumeLimits: "Apply your chosen limits when changing output devices or raising the volume. Devices with hardware-only volume controls are left alone."
         case .safeEjectHotKey: "Set a shortcut to eject idle external drives. Drives in use stay connected, and the processes using them are listed below."
         case .duplicateDownloads: "Compare new downloads with existing files in Downloads. Duplicate copies are kept for review instead of being unzipped or imported. Empty files and links are skipped."
         case .autoConnectShares: "Reconnects the shares below after dock or VPN changes using your keychain. Recovers verified stuck connection attempts when no network shares are mounted. VPN sign-in may still be needed."
         case .vpnReconnectReminder: "If you leave the wired network with GlobalProtect turned off, one notification reminds you to reconnect it. Tweaks never connects, disconnects or reroutes the VPN."
-        case .preferEthernetForVPN: "Moves a Wi-Fi-bound GlobalProtect connection to usable Ethernet on USB or Thunderbolt docks. Wi-Fi briefly reconnects and stays available afterward. VPN sign-in rules still apply."
+        case .preferEthernetForVPN: "Moves a Wi-Fi-bound GlobalProtect connection to usable wired Ethernet, such as a USB or Thunderbolt dock. Wi-Fi briefly reconnects and stays available afterward. VPN sign-in rules still apply."
         }
     }
 

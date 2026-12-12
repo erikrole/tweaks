@@ -189,7 +189,9 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
   “Loading…”; reopen the menu to see the cached result. A failed or timed-out read
   is tried again the next time the menu opens, and a result older than 30 seconds
   is read again while the previous one stays visible.
-- Video alpha comes from what the track declares, not from the codec name.
+- Video alpha comes from what the track declares, not from the codec name, so HEVC
+  with alpha is reported. A ProRes 4444 file written without alpha has not been
+  checked against a real After Effects render.
 - **Quick Image Actions…** opens selected images in Tweaks for JPEG, PNG, or HEIC
   export, original-size or 1024/2048/4096-pixel longest-edge resizing, and optional
   metadata removal (including location). Up to 20 images per selection; choosing
