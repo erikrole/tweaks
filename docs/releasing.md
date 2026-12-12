@@ -135,7 +135,7 @@ Tagged `v0.1.14` on `e32e79fdb002d4322c24bd6a4cf253a72f4b246c` and published Dec
 - **Notarization:** Apple accepted submission `9db64846-4332-4cf5-a72f-025ff00f8e3e`.
 - **Fresh extraction:** passed deep/strict signing, stapler validation and Gatekeeper (`Notarized Developer ID`, Team `T26T3G8C7Q`). The app and the Finder Sync extension are 0.1.14 build 18 with the source revision above.
 - **Tests on the release commit:** Debug and Release suites passed 239 tests (3 opt-in skips), and the package passed 21 tests. Benchmarks last ran on the parent commit `294d91b`.
-- **Local install:** 0.1.13 was quit normally and the exact notarized app was installed to Applications before publishing. It launched as 0.1.14 (18), the saved Keep Awake session resumed, Finder Sync registered at 0.1.14, and the first minutes logged no app errors or faults.
+- **Local install:** 0.1.13 was quit normally and the exact notarized app was installed to Applications before publishing. It launched as 0.1.14 (18), the saved Keep Awake session resumed, Finder Sync registered at 0.1.14, and the first minutes logged no faults and no layout warnings. Two error-level lines came from system frameworks: a CoreAudio `AddInstanceForFactory` message and Sparkle's warning that a background app does not implement gentle update reminders.
 - **Not run:** a live Sparkle update from 0.1.13, a direct Accessibility trust check (the designated requirement is identical to the installed 0.1.13), and live Finder, NAS and sleep behaviour.
 
 ### Release: 0.1.13 (build 17)
