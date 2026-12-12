@@ -113,6 +113,12 @@ final class ImageActions {
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK else { return }
+        guard panel.urls.count <= ImageActionRequest.maximumFiles else {
+            let alert = NSAlert()
+            alert.messageText = "Choose up to \(ImageActionRequest.maximumFiles) images at a time."
+            alert.runModal()
+            return
+        }
         show(panel.urls)
     }
 

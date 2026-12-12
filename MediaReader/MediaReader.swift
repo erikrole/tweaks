@@ -68,8 +68,9 @@ public final class TweaksMediaReader: NSObject {
             if let desc = try? await video.load(.formatDescriptions).first {
                 let sub = CMFormatDescriptionGetMediaSubType(desc)
                 facts["codec"] = codecName(sub)
-                facts["hasAlpha"] = sub == kCMVideoCodecType_AppleProRes4444 || sub == kCMVideoCodecType_AppleProRes4444XQ
                 let ext = CMFormatDescriptionGetExtensions(desc) as? [String: Any]
+                // The codec only says alpha is possible: ProRes 4444 is often rendered without it.
+                if let alpha = hasAlpha(extensions: ext) { facts["hasAlpha"] = alpha }
                 if let bits = ext?["BitsPerComponent"] as? Int { facts["bitDepth"] = bits }
                 if let prim = ext?[kCVImageBufferColorPrimariesKey as String] as? String {
                     facts["colorSpace"] = primaries(prim)
@@ -82,6 +83,13 @@ public final class TweaksMediaReader: NSObject {
             facts["audioChannels"] = Int(asbd.pointee.mChannelsPerFrame)
         }
         return facts
+    }
+
+    /// What the track itself declares, or nil when it says nothing either way.
+    static func hasAlpha(extensions: [String: Any]?) -> Bool? {
+        if let declared = extensions?[kCMFormatDescriptionExtension_ContainsAlphaChannel as String] as? Bool { return declared }
+        if let depth = extensions?[kCMFormatDescriptionExtension_Depth as String] as? Int { return depth == 32 }
+        return nil
     }
 
     private static func primaries(_ p: String) -> String {
@@ -102,6 +110,7 @@ public final class TweaksMediaReader: NSObject {
         case kCMVideoCodecType_AppleProRes422HQ: return "ProRes 422 HQ"
         case kCMVideoCodecType_AppleProRes422LT: return "ProRes 422 LT"
         case kCMVideoCodecType_AppleProRes4444: return "ProRes 4444"
+        case kCMVideoCodecType_AppleProRes4444XQ: return "ProRes 4444 XQ"
         case kCMVideoCodecType_JPEG: return "JPEG"
         default:
             let bytes = [24, 16, 8, 0].map { UInt8((type >> $0) & 0xFF) }

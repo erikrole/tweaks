@@ -102,6 +102,12 @@ final class OvercastActions {
         picker.allowedContentTypes = [.mp3, .mpeg4Audio]
         picker.allowsMultipleSelection = true
         guard picker.runModal() == .OK else { return }
+        guard OvercastUploadRequest.url(for: picker.urls) != nil else {
+            let alert = NSAlert()
+            alert.messageText = "Choose up to 20 MP3 or M4A files, each only once."
+            alert.runModal()
+            return
+        }
         show(picker.urls)
     }
 

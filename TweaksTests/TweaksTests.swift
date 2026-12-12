@@ -712,13 +712,6 @@ final class KeepAwakeEnhancementTests: XCTestCase {
         XCTAssertGreaterThan(JobWatcher.uploadedBytes(), 0, "this Mac has sent bytes since boot")
     }
 
-    func testChoicesRoundTrip() throws {
-        let choices: [Choice] = [.hours(12), .indefinitely, .done(.upload), .app(bundleID: "com.adobe.ame.application.26", name: "Media Encoder")]
-        let decoded = try JSONDecoder().decode([Choice].self, from: JSONEncoder().encode(choices))
-        XCTAssertEqual(decoded, choices)
-        XCTAssertEqual(Choice.hours(12).title, "12 hours")
-        XCTAssertEqual(Choice.done(.render).title, "Render finishes")
-    }
 }
 
 @MainActor

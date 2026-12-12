@@ -7,7 +7,8 @@ import IOKit.hidsystem
 
 /// Removes the short hold macOS requires before Caps Lock turns on. The setting lives in
 /// the HID system and resets when a keyboard reconnects or the Mac restarts, so it's
-/// reapplied on launch, on wake and every few minutes.
+/// reapplied on launch, on wake and every fifteen minutes.
+///
 /// Caps Lock delay, in nanoseconds, as `hidutil` stores `CapsLockDelayOverride`.
 enum CapsLockDelay {
     static let disabled = 0

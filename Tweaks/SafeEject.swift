@@ -58,16 +58,25 @@ enum SafeEjectEngine {
         var eject: @Sendable (String) throws -> Void
     }
 
-    static func run(_ backend: Backend) -> [String] {
+    struct Outcome: Equatable {
+        enum Kind: Equatable { case ejected, kept, noDrives, uninspected }
+        let kind: Kind
+        let message: String
+    }
+
+    static func run(_ backend: Backend) -> [String] { outcomes(backend).map(\.message) }
+
+    static func outcomes(_ backend: Backend) -> [Outcome] {
         do {
             let drives = try backend.drives()
-            guard !drives.isEmpty else { return ["No eligible external drives are mounted."] }
-            guard !backend.rendering() else { return ["A render engine is running. No drives were ejected."] }
-            var report: [String] = []
+            guard !drives.isEmpty else { return [.init(kind: .noDrives, message: "No eligible external drives are mounted.")] }
+            guard !backend.rendering() else { return [.init(kind: .kept, message: "A render engine is running. No drives were ejected.")] }
+            var report: [Outcome] = []
+            func kept(_ message: String) { report.append(.init(kind: .kept, message: message)) }
             for drive in drives {
-                guard !backend.rendering() else { report.append("Stopped: a render engine started."); break }
+                guard !backend.rendering() else { kept("Stopped: a render engine started."); break }
                 guard let fresh = try backend.drives().first(where: { $0.device == drive.device }), fresh == drive else {
-                    report.append("\(drive.name): drive configuration changed; left connected.")
+                    kept("\(drive.name): drive configuration changed; left connected.")
                     continue
                 }
                 var blockers: [String] = []
@@ -76,23 +85,26 @@ enum SafeEjectEngine {
                     guard let users = backend.users(volume) else { verified = false; break }
                     blockers.append(contentsOf: users)
                 }
-                guard verified else { report.append("\(drive.name): couldn't verify open files; left connected."); continue }
+                guard verified else { kept("\(drive.name): couldn't verify open files; left connected."); continue }
                 guard blockers.isEmpty else {
-                    report.append("\(drive.name): in use by \(Set(blockers).sorted().joined(separator: ", ")).")
+                    kept("\(drive.name): in use by \(Set(blockers).sorted().joined(separator: ", ")).")
                     continue
                 }
                 guard !backend.rendering(), try backend.drives().first(where: { $0.device == drive.device }) == drive else {
-                    report.append("\(drive.name): activity or drive configuration changed; left connected.")
+                    kept("\(drive.name): activity or drive configuration changed; left connected.")
                     continue
                 }
                 do {
                     try backend.eject(drive.device)
-                    report.append("Ejected \(drive.name).")
-                } catch { report.append("\(drive.name): \(error.localizedDescription)") }
+                    report.append(.init(kind: .ejected, message: "Ejected \(drive.name)."))
+                } catch { kept("\(drive.name): \(error.localizedDescription)") }
             }
             return report
-        } catch { return ["Could not inspect drives: \(error.localizedDescription)"] }
+        } catch { return [.init(kind: .uninspected, message: "Could not inspect drives: \(error.localizedDescription)")] }
     }
+
+    static let live = Backend(drives: SafeEjectEngine.inventory, users: { OpenFiles.usersOfVolume($0.path) },
+                              rendering: RenderProcesses.anyRunning, eject: SafeEjectEngine.eject)
 
     static func eligible(local: Bool?, root: Bool?, internalDrive: Bool?, ejectable: Bool?, removable: Bool?) -> Bool {
         local == true && root == false && internalDrive == false && (ejectable == true || removable == true)
@@ -193,9 +205,7 @@ final class SafeEject {
         busy = true
         defer { busy = false }
         results = ["Checking external drives and open files…"]
-        let backend = SafeEjectEngine.Backend(drives: SafeEjectEngine.inventory,
-                                             users: { OpenFiles.usersOfVolume($0.path) },
-                                             rendering: RenderProcesses.anyRunning, eject: SafeEjectEngine.eject)
+        let backend = SafeEjectEngine.live
         results = (try? await FileWork.run(on: queue) { SafeEjectEngine.run(backend) }) ?? ["Could not check drives."]
         if notify { Notifier.post(title: "Safe eject", body: results.joined(separator: "\n")) }
     }

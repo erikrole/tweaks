@@ -18,24 +18,6 @@ enum JobCondition: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    var title: String {
-        switch self {
-        case .render: "Render finishes"
-        case .downloads: "Downloads folder settles"
-        case .upload: "Upload traffic slows"
-        case .nasCopy: "NAS files close"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .render: "Stops after three minutes without a busy supported renderer. A paused render can look finished."
-        case .downloads: "Stops after one minute without partial-download names in Downloads. Downloads saved elsewhere are not detected."
-        case .upload: "Stops after two minutes below 100 KB/s across physical network interfaces. Slow or paused uploads can still be active; choose a duration for those."
-        case .nasCopy: "Stops after one minute without open files on mounted network shares. A paused or disconnected copy can look finished."
-        }
-    }
-
     var untilPhrase: String {
         switch self {
         case .render: "the render finishes"
@@ -51,15 +33,6 @@ enum JobCondition: String, Codable, CaseIterable, Sendable {
         case .downloads: "downloads"
         case .upload: "upload"
         case .nasCopy: "copy"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .render: "film"
-        case .downloads: "arrow.down.circle"
-        case .upload: "arrow.up.circle"
-        case .nasCopy: "externaldrive.connected.to.line.below"
         }
     }
 

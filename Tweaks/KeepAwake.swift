@@ -118,6 +118,9 @@ final class KeepAwake {
     }
     static let savedSessionKey = "keepAwakeSavedSession"
 
+    /// The Keep Awake shortcut as the user set it, or nil when a tap can't extend a session.
+    var extendHint: () -> String? = { nil }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         keepsDisplayOnByDefault = defaults.bool(forKey: "keepAwakeDisplayOn")
@@ -148,12 +151,6 @@ final class KeepAwake {
         if announce { HUD.show(statusLine, symbol: symbol) }
         onAction?(statusLine)
         startWatching()
-    }
-
-    /// Starts a choice from a link.
-    func start(_ choice: Choice) {
-        guard let until = choice.until(now: Date()) else { return }
-        start(until)
     }
 
     /// Hyper+/ tap: Screen stays on; tap again to stop.
@@ -533,8 +530,8 @@ final class KeepAwake {
         // Heads-up before a timed session ends.
         if case let .date(end) = current.until, !current.warned, end.timeIntervalSince(now) <= Self.warningLead {
             session?.warned = true
-            HUD.show("Sleeping in \(max(1, Int(end.timeIntervalSince(now) / 60))) min · tap ⌃⌥⇧⌘/ to add an hour",
-                     symbol: "hourglass", duration: 4)
+            let hint = extendHint().map { " · tap \($0) to add an hour" } ?? ""
+            HUD.show("Sleeping in \(max(1, Int(end.timeIntervalSince(now) / 60))) min\(hint)", symbol: "hourglass", duration: 4)
         }
         updateStatusItem()
         ensureDateClocks()
@@ -657,26 +654,56 @@ final class KeepAwake {
         let display = flag("display")
         let power = flag("power")
 
-        switch url.path() {
-        case "/stop": stop(reason: "Stopped.")
-        case "/menu": showMenu()
-        case "/toggle": toggleDefault()
-        case "/screenoff": sleepDisplayNow()
-        case "/dark": sleepDisplayNow()
-        case "/away": startAway()
-        case "/screenon": startScreenOn()
-        default:
-            if let until = Self.until(minutes: value("minutes"), hours: value("hours"), time: value("until"), now: Date()) {
-                start(until, keepsDisplayOn: display, onlyOnPower: power)
-            } else if let job = value("done").flatMap(JobCondition.init(linkName:)) {
-                start(.done(job), keepsDisplayOn: display, onlyOnPower: power)
-            } else if let bundleID = value("app"),
-                      let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
-                start(.appQuits(pid: app.processIdentifier, name: app.localizedName ?? bundleID, launched: app.launchDate), keepsDisplayOn: display, onlyOnPower: power)
-            } else {
-                start(.date(Date().addingTimeInterval(Self.defaultDuration)), keepsDisplayOn: display, onlyOnPower: power)
+        switch Self.linkRequest(path: url.path(), value: value, now: Date()) {
+        case .stop: stop(reason: "Stopped.")
+        case .menu: showMenu()
+        case .toggle: toggleDefault()
+        case .screenOff: sleepDisplayNow()
+        case .away: startAway()
+        case .screenOn: startScreenOn()
+        case let .start(until): start(until, keepsDisplayOn: display, onlyOnPower: power)
+        case let .app(bundleID):
+            guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
+                return HUD.show("Keep Awake link ignored · that app isn't running", symbol: "exclamationmark.triangle")
             }
+            start(.appQuits(pid: app.processIdentifier, name: app.localizedName ?? bundleID, launched: app.launchDate), keepsDisplayOn: display, onlyOnPower: power)
+        case .invalid:
+            HUD.show("Keep Awake link ignored · check its time or name", symbol: "exclamationmark.triangle")
         }
+    }
+
+    enum LinkRequest: Equatable {
+        case stop, menu, toggle, screenOff, away, screenOn
+        case start(Until)
+        /// A bundle identifier; the caller resolves it to a running app.
+        case app(String)
+        /// Unknown path or an unusable value. The running session is left alone,
+        /// as Settings and the panel do for the same input.
+        case invalid
+    }
+
+    /// What a link asks for. A bare `tweaks://awake` starts the default duration; a
+    /// link that names a time, job or app but gets it wrong starts nothing.
+    static func linkRequest(path: String, value: (String) -> String?, now: Date, calendar: Calendar = .current) -> LinkRequest {
+        var path = path
+        while path.hasSuffix("/") { path.removeLast() }
+        switch path {
+        case "/stop": return .stop
+        case "/menu": return .menu
+        case "/toggle": return .toggle
+        case "/screenoff", "/dark": return .screenOff
+        case "/away": return .away
+        case "/screenon": return .screenOn
+        case "": break
+        default: return .invalid
+        }
+        if value("minutes") != nil || value("hours") != nil || value("until") != nil {
+            return until(minutes: value("minutes"), hours: value("hours"), time: value("until"), now: now, calendar: calendar)
+                .map(LinkRequest.start) ?? .invalid
+        }
+        if let name = value("done") { return JobCondition(linkName: name).map { .start(.done($0)) } ?? .invalid }
+        if let bundleID = value("app") { return bundleID.isEmpty ? .invalid : .app(bundleID) }
+        return .start(.date(now.addingTimeInterval(defaultDuration)))
     }
 
     /// The longest duration a link may request. `Double` accepts "inf" and "1e300",
@@ -704,35 +731,6 @@ final class KeepAwake {
             return .date(date)
         }
         return nil
-    }
-}
-
-/// A Keep Awake choice that can be remembered in Recent.
-enum Choice: Codable, Hashable, Sendable {
-    case hours(Double)
-    case indefinitely
-    case app(bundleID: String, name: String)
-    case done(JobCondition)
-
-    var title: String {
-        switch self {
-        case let .hours(hours): hours == 1 ? "1 hour" : "\(hours.formatted()) hours"
-        case .indefinitely: "Indefinitely"
-        case let .app(_, name): "Until \(name) quits"
-        case let .done(job): job.title
-        }
-    }
-
-    @MainActor
-    func until(now: Date) -> KeepAwake.Until? {
-        switch self {
-        case let .hours(hours): .date(now.addingTimeInterval(hours * 3600))
-        case .indefinitely: .indefinitely
-        case let .done(job): .done(job)
-        case let .app(bundleID, name):
-            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
-                .map { .appQuits(pid: $0.processIdentifier, name: name, launched: $0.launchDate) }
-        }
     }
 }
 

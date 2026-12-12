@@ -121,7 +121,7 @@ enum NotificationCloser {
     /// True for the banner Shortcuts shows while a shortcut runs.
     static func isShortcutRunning(_ summary: String) -> Bool {
         let lower = summary.lowercased()
-        return lower.hasPrefix("shortcuts") && (lower.contains("running") || lower.contains("is running"))
+        return lower.hasPrefix("shortcuts") && lower.contains("running")
     }
 }
 
@@ -298,6 +298,14 @@ final class GreenButtonFill {
         return .fill(save: frame)
     }
 
+    /// A greyed-out button belongs to a window that can't resize, and a plain click on
+    /// a full-screen window must leave full screen. Both stay with macOS; swallowing
+    /// them would move a fixed window or trap one in full screen.
+    static func shouldHandle(enabled: Bool?, fullScreen: Bool?, optionDown: Bool) -> Bool {
+        guard enabled != false else { return false }
+        return optionDown || fullScreen != true
+    }
+
     func start() {
         guard tap == nil, AX.isTrusted else { return }
         Self.current = self
@@ -354,6 +362,10 @@ final class GreenButtonFill {
               [kAXFullScreenButtonSubrole as String, kAXZoomButtonSubrole as String].contains(subrole),
               let window: AXUIElement = AX.attribute(button, kAXWindowAttribute)
         else { return false }
+
+        let enabled: Bool? = AX.attribute(button, kAXEnabledAttribute)
+        let fullScreen: Bool? = AX.attribute(window, "AXFullScreen")
+        guard Self.shouldHandle(enabled: enabled, fullScreen: fullScreen, optionDown: optionDown) else { return false }
 
         if optionDown {
             // Passing Option through invokes native Zoom, not full screen.

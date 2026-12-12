@@ -17,7 +17,7 @@ struct FeatureRuntime: Equatable, Sendable {
             return runtime.finishingRecovery ? runtime : .init(phase: .off, message: "Saved setting is off.")
         }
         if let pausedUntil {
-            return .init(phase: .paused, message: "Until \(pausedUntil.formatted(date: .omitted, time: .shortened)).")
+            return .init(phase: .paused, message: "Until \(AutomationPause.describe(pausedUntil)).")
         }
         if needsAccess && !hasAccess { return .init(phase: .blocked, message: "Allow Accessibility in System Settings.") }
         return runtime

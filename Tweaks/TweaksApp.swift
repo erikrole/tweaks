@@ -141,12 +141,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard started else { return .terminateNow }
         let systemQuit = Self.isSystemQuit()
-        if !systemQuit, AppUpdate.updater.isPreparingForApprovedQuit { return .terminateCancel }
+        if !systemQuit, AppUpdate.updater.isPreparingForApprovedQuit {
+            Self.reallyQuit = false
+            return .terminateCancel
+        }
         if !systemQuit, controller.overcastActions.isUploading {
+            Self.reallyQuit = false
             HUD.show("Wait for the Overcast upload to finish before quitting Tweaks.", symbol: "arrow.up.circle", duration: 4)
             return .terminateCancel
         }
-        if !systemQuit, AppUpdate.updater.isAwaitingRelaunch, controller.updateBusyReason != nil { return .terminateCancel }
+        if !systemQuit, AppUpdate.updater.isAwaitingRelaunch, controller.updateBusyReason != nil {
+            Self.reallyQuit = false
+            return .terminateCancel
+        }
         if !systemQuit, !Self.reallyQuit, !AppUpdate.updater.isAwaitingRelaunch, let window = settingsWindow?.window, window.isVisible {
             window.close()
             return .terminateCancel
@@ -204,7 +211,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class TweakController {
     var settings: TweakSettings?
     private(set) var hasAccessibility = AX.isTrusted
-    private(set) var lastClearedCount: Int?
     private(set) var runtimeStatuses: [Tweak: FeatureRuntime] = [:]
     private var recordedRuntime: [Tweak: FeatureRuntime] = [:]
 
@@ -267,6 +273,10 @@ final class TweakController {
         shareSleep.onStatus = { [weak self] in self?.updateRuntime(.unmountSharesBeforeSleep, status: $0) }
         ethernetHandoff.onStatus = { [weak self] in self?.updateRuntime(.preferEthernetForVPN, status: $0) }
         keepAwake.onAction = { [weak self] in self?.recentActions.record($0) }
+        keepAwake.extendHint = { [weak self] in
+            guard let self, settings?.isOn(.keepAwakeHotKey) == true else { return nil }
+            return shortcuts.shortcut(for: .keepAwake)?.label
+        }
         linkCleaner.onAction = { [weak self] in self?.recentActions.record($0) }
         volumeLimits.onAction = { [weak self] in self?.recentActions.record($0) }
         downloads.onAction = { [weak self] in self?.recentActions.record($0) }
@@ -532,7 +542,7 @@ final class TweakController {
             AX.requestTrust()
             return
         }
-        lastClearedCount = NotificationCloser.closeAll()
+        NotificationCloser.closeAll()
     }
 
     private func didWake() {

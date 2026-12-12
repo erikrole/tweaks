@@ -33,10 +33,19 @@ final class AutomationPause {
 
     init(defaults: UserDefaults = .standard, now: Date = Date()) {
         self.defaults = defaults
-        if let saved = defaults.object(forKey: "fileAutomationPausedUntil") as? Date, saved > now {
-            until = saved
-            armTimer()
+        if let saved = defaults.object(forKey: "fileAutomationPausedUntil") as? Date {
+            if saved > now {
+                until = saved
+                armTimer()
+            } else {
+                defaults.removeObject(forKey: "fileAutomationPausedUntil")
+            }
         }
+    }
+
+    /// The end of a pause as shown in Settings: a time today, a date and time otherwise.
+    nonisolated static func describe(_ until: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        until.formatted(date: calendar.isDate(until, inSameDayAs: now) ? .omitted : .abbreviated, time: .shortened)
     }
 
     var isPaused: Bool { until != nil }

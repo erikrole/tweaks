@@ -7,13 +7,16 @@ import UserNotifications
 // MARK: - Eject drives before sleep
 
 /// Ejects external drives as the Mac goes to sleep, so closing the lid with media
-/// drives attached doesn't end in "Disk Not Ejected Properly". Anything that refuses
-/// (a file still open) is reported after wake.
+/// drives attached doesn't end in "Disk Not Ejected Properly". It runs the same checks
+/// as the manual safe eject, and whatever stayed connected is reported after wake.
 @MainActor
 final class SleepEjector {
     private var sleepObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
-    private var failed: [String] = []
+    private var outcomes: [SafeEjectEngine.Outcome] = []
+    private let backend: SafeEjectEngine.Backend
+
+    init(backend: SafeEjectEngine.Backend = SafeEjectEngine.live) { self.backend = backend }
 
     func start() {
         guard sleepObserver == nil else { return }
@@ -34,7 +37,8 @@ final class SleepEjector {
         wakeObserver = nil
     }
 
-    /// Local, ejectable, non-internal volumes: USB and Thunderbolt drives and card readers.
+    /// Local, ejectable, non-internal volumes. Only decides whether a failed inventory
+    /// is worth a notice; ejecting always goes through `SafeEjectEngine`.
     static func externalDrives() -> [URL] {
         let keys: [URLResourceKey] = [.volumeIsEjectableKey, .volumeIsRemovableKey, .volumeIsInternalKey, .volumeIsLocalKey, .volumeIsRootFileSystemKey]
         let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
@@ -50,45 +54,31 @@ final class SleepEjector {
         isLocal == true && isRoot != true && isInternal != true && (isEjectable == true || isRemovable == true)
     }
 
-    private func ejectAll() {
-        failed = []
-        // A render may be writing an image sequence frame by frame, with nothing open
-        // between frames; don't pull a drive out from under it.
-        if RenderProcesses.anyRunning() { return }
-        if let drives = try? SafeEjectEngine.inventory() {
-            for drive in drives {
-                if drive.volumes.contains(where: { OpenFiles.volumeInUse($0.path) }) {
-                    failed.append(drive.name)
-                    continue
-                }
-                do {
-                    try SafeEjectEngine.eject(drive.device)
-                } catch {
-                    failed.append(drive.name)
-                }
-            }
-            return
-        }
-        for drive in Self.externalDrives() {
-            if OpenFiles.volumeInUse(drive.path) {
-                failed.append(drive.lastPathComponent)
-                continue
-            }
-            do {
-                try NSWorkspace.shared.unmountAndEjectDevice(at: drive)
-            } catch {
-                failed.append(drive.lastPathComponent)
+    /// Drives the engine could not map are never ejected by a looser rule: an unknown
+    /// layout can hide a busy sibling volume.
+    func ejectAll() {
+        outcomes = SafeEjectEngine.outcomes(backend)
+    }
+
+    /// What to say after wake, or nil when nothing eligible stayed connected.
+    static func wakeNotice(for outcomes: [SafeEjectEngine.Outcome], externalDrivesMounted: () -> Bool) -> (title: String, body: String)? {
+        let kept = outcomes.filter { outcome in
+            switch outcome.kind {
+            case .ejected, .noDrives: false
+            case .kept: true
+            // Without an inventory there may be nothing to eject; stay quiet unless a drive is there.
+            case .uninspected: externalDrivesMounted()
             }
         }
+        guard !kept.isEmpty else { return nil }
+        return ("External drives stayed connected through sleep",
+                kept.map(\.message).joined(separator: "\n") + "\nEject them before unplugging.")
     }
 
     private func reportFailures() {
-        guard !failed.isEmpty else { return }
-        Notifier.post(
-            title: "Couldn't eject \(failed.joined(separator: ", ")) before sleep",
-            body: "A file on it was still open. Close it and eject the drive before unplugging."
-        )
-        failed = []
+        defer { outcomes = [] }
+        guard let notice = Self.wakeNotice(for: outcomes, externalDrivesMounted: { !Self.externalDrives().isEmpty }) else { return }
+        Notifier.post(title: notice.title, body: notice.body)
     }
 }
 
@@ -438,7 +428,12 @@ final class LinkCleaner {
         guard pasteboard.changeCount == owned, writeItems(pasteboard, [item]), pasteboard.changeCount == owned else {
             originalItems = nil
             cleanedChangeCount = nil
-            status = "Clipboard ownership changed or macOS couldn't write the link. Restore is unavailable."
+            // Clearing emptied the clipboard. If nothing newer arrived, the copy must not be lost.
+            let putBack = pasteboard.changeCount == owned && original.map { writeItems(pasteboard, Self.items(from: $0)) } == true
+            // The put-back copy is the one already judged; don't retry it every poll.
+            if putBack { lastChangeCount = owned }
+            status = putBack ? "macOS couldn't write the cleaned link. The copied link is unchanged."
+                             : "Clipboard ownership changed or macOS couldn't write the link. Restore is unavailable."
             return false
         }
         lastChangeCount = owned
@@ -457,11 +452,7 @@ final class LinkCleaner {
             status = "The clipboard changed. Its newer contents were left alone."
             return false
         }
-        let items = originalItems.map { values in
-            let item = NSPasteboardItem()
-            for (type, data) in values { item.setData(data, forType: type) }
-            return item
-        }
+        let items = Self.items(from: originalItems)
         // Building pasteboard items can request data; check ownership once more.
         guard canRestore else { return false }
         let owned = pasteboard.clearContents()
@@ -472,6 +463,14 @@ final class LinkCleaner {
         status = written ? "Restored the original copied link." : "macOS couldn't restore the original link."
         if written { onAction?("Restored the original copied link.") }
         return written
+    }
+
+    private static func items(from saved: [[NSPasteboard.PasteboardType: Data]]) -> [NSPasteboardItem] {
+        saved.map { values in
+            let item = NSPasteboardItem()
+            for (type, data) in values { item.setData(data, forType: type) }
+            return item
+        }
     }
 
     /// The cleaned link when cleaning removes a parameter, else nil. Surrounding
@@ -487,13 +486,15 @@ final class LinkCleaner {
         guard !trimmed.contains(where: \.isWhitespace),
               var components = URLComponents(string: trimmed),
               let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = components.host?.lowercased(), let items = components.queryItems, !items.isEmpty
+              let host = components.host?.lowercased(),
+              // The encoded items: rebuilding from decoded ones turns a kept "%2B" into "+".
+              let items = components.percentEncodedQueryItems, !items.isEmpty
         else { return nil }
         let site = siteKey(for: host)
         let keep = keepOnSites[site] ?? []
         let extra = siteParameters[site] ?? []
         let filtered = items.filter { item in
-            let name = item.name
+            let name = item.name.removingPercentEncoding ?? item.name
             if keep.contains(name) { return true }
             if name.lowercased().hasPrefix("utm_") { return false }
             if trackingParameters.contains(name) || extra.contains(name) { return false }
@@ -501,7 +502,7 @@ final class LinkCleaner {
             return true
         }
         guard filtered.count != items.count else { return trimmed }
-        components.queryItems = filtered.isEmpty ? nil : filtered
+        components.percentEncodedQueryItems = filtered.isEmpty ? nil : filtered
         return components.string
     }
 

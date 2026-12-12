@@ -21,7 +21,59 @@ private struct Counting: MetadataProvider {
     func metadata(for url: URL) async throws -> MediaMetadata { await counter.bump(); return MediaMetadata() }
 }
 
+private actor Flaky {
+    var calls = 0
+    func next() -> Int { calls += 1; return calls }
+}
+
+/// Fails its first read, then reports the call number as the frame width.
+private struct FailsOnce: MetadataProvider {
+    let state: Flaky
+    func metadata(for url: URL) async throws -> MediaMetadata {
+        let call = await state.next()
+        if call == 1 { throw CocoaError(.fileReadUnknown) }
+        var meta = MediaMetadata()
+        meta.width = call
+        return meta
+    }
+}
+
+private func settled(_ service: MetadataService, _ url: URL, where done: (MetadataState) -> Bool) async -> MetadataState {
+    for _ in 0..<200 {
+        let state = service.state(for: url)
+        if done(state) { return state }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return service.state(for: url)
+}
+
 @Suite struct MetadataTests {
+    @Test func failedReadIsRetriedAndAnOldResultIsReadAgain() async {
+        let clock = Clock()
+        let service = MetadataService(providers: [FailsOnce(state: Flaky())], datalessCheck: { _ in false },
+                                      maxAge: 30, now: { clock.now })
+        let url = URL(fileURLWithPath: "/tmp/render.mov")
+        _ = service.menuState(for: url)
+        #expect(await settled(service, url) { $0 != .loading } == .unavailable("Unreadable"))
+
+        // Reopening the menu retries; the failure is not kept for good.
+        _ = service.menuState(for: url)
+        var second = MediaMetadata(); second.width = 2
+        #expect(await settled(service, url) { if case .ready = $0 { true } else { false } } == .ready(second))
+
+        // A fresh result is served from the cache.
+        clock.advance(10)
+        #expect(service.menuState(for: url) == .ready(second))
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(service.state(for: url) == .ready(second))
+
+        // An old one stays visible while the file is read again.
+        clock.advance(60)
+        #expect(service.menuState(for: url) == .ready(second))
+        var third = MediaMetadata(); third.width = 3
+        #expect(await settled(service, url) { $0 == .ready(third) } == .ready(third))
+    }
+
     @Test(arguments: [
         ("/Volumes/users/shares/Media/a.mov", "vol:users", VolumeInfo.Kind.network),
         ("/Volumes/users-1/shares/Media/a.mov", "vol:users", .network),

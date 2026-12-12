@@ -341,7 +341,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         rebuildVolumeLimits()
         rebuildDuplicates()
         let until = tweaks.automationPause.until
-        let pauseText = until.map { "Automatic file and link actions paused until \(DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .short))." }
+        let pauseText = until.map { "Automatic file and link actions paused until \(AutomationPause.describe($0))." }
         pauseStatus.stringValue = pauseText ?? "Automatic actions follow your saved settings."
         pauseNotice.stringValue = pauseText ?? ""
         pauseNotice.isHidden = until == nil
@@ -627,11 +627,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     @objc func wakeMaximumChanged(_ sender: NSSlider) {
         tweaks.volumeLimits.setWakeMaximum(Float(sender.doubleValue))
-        sync()
-    }
-
-    @objc func toggleAutomationPause() {
-        tweaks.toggleAutomationPause()
         sync()
     }
 

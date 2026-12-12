@@ -150,6 +150,11 @@ final class DeviceVolumeLimits {
 
     func applyWakeLimit(deviceLimitsEnabled: Bool) {
         guard let id = OutputAudio.defaultDevice(), let device = AudioDeviceAccess.describe(id) else { return }
+        guard device.supportsVolume else {
+            // Nothing to lower: the same devices the per-device limits leave alone.
+            wakeStatus = .init(phase: .ready, message: "\(device.name) uses its own hardware volume control; left alone after wake.")
+            return
+        }
         let limit = Self.wakeLimit(defaultMaximum: wakeMaximum, deviceMaximum: deviceLimitsEnabled ? rules[device.id]?.maximum : nil)
         var wakeEnforcer = ChannelVolumeLimitEnforcer()
         if let result = wakeEnforcer.enforce(maximum: limit, read: { OutputAudio.volumes(device: id) },
@@ -254,16 +259,17 @@ final class DeviceVolumeLimits {
         onAction?(status)
     }
 
-    private func report(_ result: VolumeLimitEnforcer.Result, name: String) {
-        statusPhase = result.phase
-        switch result {
-        case .applied(let value): status = "After wake, limited \(name) to \(Int(value * 100))%."
-        case .rounded: status = "After wake, \(name) rounded above its volume limit. Use its hardware control."
-        case .failed: status = "Could not apply the wake volume limit to \(name)."
-        case .unverified: status = "Could not verify the wake volume limit for \(name)."
+    /// A wake result belongs to the wake limit alone; the device-limit status keeps
+    /// describing the device rule.
+    func report(_ result: VolumeLimitEnforcer.Result, name: String) {
+        let message = switch result {
+        case .applied(let value): "After wake, limited \(name) to \(Int(value * 100))%."
+        case .rounded: "After wake, \(name) rounded above its volume limit. Use its hardware control."
+        case .failed: "Could not apply the wake volume limit to \(name)."
+        case .unverified: "Could not verify the wake volume limit for \(name)."
         }
-        wakeStatus = .init(phase: result.phase, message: status)
-        onAction?(status)
+        wakeStatus = .init(phase: result.phase, message: message)
+        onAction?(message)
     }
 }
 
