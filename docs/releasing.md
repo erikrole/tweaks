@@ -126,6 +126,18 @@ built locally with `release-macos.sh` (its pre-Sparkle form) from clean source
 - **Not run:** a live AppUpdater download and prepare from 0.1.11, and local installation.
 
 
+### Release: 0.1.14 (build 18)
+
+Tagged `v0.1.14` on `e32e79fdb002d4322c24bd6a4cf253a72f4b246c` and published December 11, 2026.
+
+- **Assets:** `Tweaks-0.1.14-arm64.zip`, its `.sha256`, `appcast.xml` and `release-manifest.json`.
+- **ZIP SHA-256:** `3b303113621f0baedb2a299333b55b3ff02b9573340068f0ab4461915566e138`. It matched after downloading from GitHub, and the live `latest/download/appcast.xml` reports 0.1.14 build 18.
+- **Notarization:** Apple accepted submission `9db64846-4332-4cf5-a72f-025ff00f8e3e`.
+- **Fresh extraction:** passed deep/strict signing, stapler validation and Gatekeeper (`Notarized Developer ID`, Team `T26T3G8C7Q`). The app and the Finder Sync extension are 0.1.14 build 18 with the source revision above.
+- **Tests on the release commit:** Debug and Release suites passed 239 tests (3 opt-in skips), and the package passed 21 tests. Benchmarks last ran on the parent commit `294d91b`.
+- **Local install:** 0.1.13 was quit normally and the exact notarized app was installed to Applications before publishing. It launched as 0.1.14 (18), the saved Keep Awake session resumed, Finder Sync registered at 0.1.14, and the first minutes logged no app errors or faults.
+- **Not run:** a live Sparkle update from 0.1.13, a direct Accessibility trust check (the designated requirement is identical to the installed 0.1.13), and live Finder, NAS and sleep behaviour.
+
 ### Release: 0.1.13 (build 17)
 
 Tagged `v0.1.13` on `c128ad4` and published December 11, 2026 as the first Sparkle

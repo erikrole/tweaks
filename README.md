@@ -349,6 +349,11 @@ Sparkle checks [erikrole/tweaks](https://github.com/erikrole/tweaks/releases) on
 See [CHANGELOG.md](CHANGELOG.md) for each release's changes and
 [releasing](docs/releasing.md) for release evidence.
 
+[Tweaks 0.1.14](https://github.com/erikrole/tweaks/releases/tag/v0.1.14), build 18,
+shipped the per-tweak audit and Keep Awake fixes on December 11, 2026. The exact
+notarized app was installed over 0.1.13 and resumed the running Keep Awake
+session. A live Sparkle update from 0.1.13 was not run.
+
 [Tweaks 0.1.13](https://github.com/erikrole/tweaks/releases/tag/v0.1.13), build 17,
 shipped Sparkle on December 11, 2026. The installed classic 0.1.12 updated and
 relaunched from Applications; Finder Sync remained enabled on version 0.1.13.

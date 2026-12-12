@@ -2,12 +2,14 @@
 
 ## Current state
 
-Unreleased on `main`: fixes from the per-tweak audit (copied-link encoding and
+[0.1.14](https://github.com/erikrole/tweaks/releases/tag/v0.1.14) (build 18, tag
+on `e32e79f`) shipped the per-tweak audit fixes (copied-link encoding and
 clipboard restore, strict `tweaks://awake` link parsing, sleep eject through
 `SafeEjectEngine` with no per-volume fallback, green-button pass-through,
 hardware-only wake volume, pause dates, Inspect Media retry/refresh and alpha
-detection, and clearer Settings descriptions). See [CHANGELOG](CHANGELOG.md).
-These have not been released or installed.
+detection, clearer Settings descriptions) and the Keep Awake switch, shortcut and
+panel fixes. See [CHANGELOG](CHANGELOG.md). The notarized app is installed on the
+MacBook Pro; a live Sparkle update from 0.1.13 was not run.
 
 [0.1.13](https://github.com/erikrole/tweaks/releases/tag/v0.1.13) (build 17, tag
 on `c128ad4`) moved updates to Sparkle through the `AppUpdaterSparkle` product.
