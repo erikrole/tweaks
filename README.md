@@ -157,10 +157,15 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
     want to watch.
 - Tap Hyper+/ (⌃⌥⇧⌘/) for Screen stays on; hold it for Away. A tap stops the
   running session, except in the last five minutes of a timed session, where it
-  adds an hour. Holding during Screen stays on switches to Away; holding during Away
-  stops it. The menu bar shows a sun or a moon for the running mode; click it for the
-  panel: two mode cards, ⌥-click Away (or Z) to dim now, Stop (S). Arrow keys move,
-  Return starts, Esc closes. Shortcuts are changeable in the Tweaks window.
+  adds an hour. Holding during Screen stays on switches to Away and keeps the
+  session's end (a time or an app), as Dim now does; holding during Away stops it.
+  The menu bar shows a sun or a moon for the running mode; click it for the
+  panel: two mode cards, ⌥-click Away (or Z) to dim now, Stop (S). Arrow keys move
+  between the two cards, Return starts the selected one, Esc closes. Shortcuts are
+  changeable in the Tweaks window.
+- The **Keep Awake shortcuts** switch controls the shortcuts only. Links, the panel
+  and **Start Session** in Settings work with it off, and turning it off leaves a
+  running session alone; stop it from the panel, Settings or `tweaks://awake/stop`.
 - Renders keep the Mac awake on their own with the "Awake while rendering" tweak.
 - A pill appears when a session starts or stops. The ending-soon pill names your
   Keep Awake shortcut, and leaves the hint out when none is assigned or Keep Awake
@@ -169,8 +174,10 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
   or a chosen running app in addition to Until I stop it. These are session choices;
   they do not change your existing shortcut behavior or saved defaults. Invalid
   deadlines and apps that have exited leave the running session unchanged.
-- Links for scripts: `tweaks://awake/away`, `/screenon`, `/screenoff` (Dim now),
-  `/stop`, `/toggle`, `/menu`; a trailing slash is fine. The older timed links
+- Links for scripts: `tweaks://awake/away`, `/screenon`, `/screenoff` or `/dark`
+  (Dim now), `/stop`, `/toggle`, `/menu`; a trailing slash is fine. Timed and job
+  links keep the Mac awake but let the display sleep unless `&display=1` is added;
+  `&power=1` pauses them on battery. The older timed links
   (`?minutes=`, `?hours=`, `?until=`, `?app=<bundle identifier>`,
   `?done=render|downloads|upload|copy`) still work, and a bare `tweaks://awake`
   starts the 12-hour default. A link with an unknown path, or a time, job or app
@@ -238,8 +245,9 @@ Finder Sync is loaded in the app only while
 the settings window is open. Polls that used to run all the time (Accessibility,
 copied links, Shortcut banners, quit-on-last-window, render CPU) now wait longer,
 or don't run until the thing they watch is actually happening. Turning a tweak off
-stops its timer or observer; Caps Lock, Keep Awake and the green button also put
-back the delay, the sleep assertion, or the window frames they changed. Network
+stops its timer or observer; Caps Lock and the green button also put back the delay
+or the window frames they changed. Turning Keep Awake shortcuts off removes the
+shortcuts and leaves a running session alone. Network
 shares unmounted for sleep are still remounted if that switch is turned off before
 they come back.
 

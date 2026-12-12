@@ -469,7 +469,8 @@ final class TweakController {
             register(.keepAwake)
             register(.keepAwakePanel)
             register(.screenOff)
-            if !on { keepAwake.stop() }
+            // The switch owns the shortcuts only. A session, however it was started,
+            // runs until it is stopped from the panel, Settings, a link or its own end.
         case .autoConnectShares:
             shareConnect.shares = (settings?.autoShares ?? []).compactMap(URL.init(string:))
             shareConnect.stop()

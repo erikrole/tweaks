@@ -37,8 +37,9 @@ extension TweakController {
             runtime = renderAwake.holdingFor.map { .init(phase: .active, message: "Keeping awake for \($0).") }
                 ?? .init(phase: .ready, message: "Watching supported renderers.")
         case .keepAwakeHotKey:
-            if keepAwake.session != nil { runtime = .init(phase: keepAwake.session?.pausedOnBattery == true ? .paused : .active, message: keepAwake.statusLine) }
-            else { runtime = shortcutStatus([.keepAwake, .keepAwakePanel, .screenOff]) }
+            // A session started from a link or Settings runs whatever the shortcut switch says.
+            if let session = keepAwake.session { return .init(phase: session.pausedOnBattery ? .paused : .active, message: keepAwake.statusLine) }
+            runtime = shortcutStatus([.keepAwake, .keepAwakePanel, .screenOff])
         case .clearNotificationsHotKey: runtime = shortcutStatus([.clearNotifications])
         case .safeEjectHotKey: runtime = safeEject.busy ? .init(phase: .working, message: "Checking and ejecting idle drives.") : shortcutStatus([.safeEject])
         case .quitOnLastWindow:

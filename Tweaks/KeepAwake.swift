@@ -17,7 +17,8 @@ private func keepAwakePowerChanged(_ context: UnsafeMutableRawPointer?) {
 }
 
 /// A smarter caffeinate with two modes. Tap Hyper+/ (⌃⌥⇧⌘/) to keep the screen on; hold it
-/// for Away (awake, never locks, the screen dims when idle). Tap or hold again to stop. The
+/// for Away (awake, never locks, the screen dims when idle). Tap again to stop; hold while
+/// Away to stop, or while the screen stays on to switch to Away with the same end. The
 /// menu bar icon shows the mode and opens the panel. Timed and job-based sessions remain
 /// for tweaks://awake links and the render tweak.
 @MainActor
@@ -45,12 +46,10 @@ final class KeepAwake {
     private(set) var clockNow = Date()
     private(set) var session: Session?
     var onAction: ((String) -> Void)?
-    var keepsDisplayOnByDefault: Bool {
-        didSet { defaults.set(keepsDisplayOnByDefault, forKey: "keepAwakeDisplayOn") }
-    }
-    var onlyOnPowerByDefault: Bool {
-        didSet { defaults.set(onlyOnPowerByDefault, forKey: "keepAwakeOnlyOnPower") }
-    }
+    /// Values saved by releases that had these switches. Nothing writes them now; they
+    /// still apply to timed and job links that don't pass `display` or `power`.
+    let keepsDisplayOnByDefault: Bool
+    let onlyOnPowerByDefault: Bool
     var showsCountdown: Bool {
         didSet {
             defaults.set(showsCountdown, forKey: "keepAwakeCountdown")
@@ -153,18 +152,44 @@ final class KeepAwake {
         startWatching()
     }
 
-    /// Hyper+/ tap: Screen stays on; tap again to stop.
-    func toggleDefault() {
-        guard let session else { return startScreenOn() }
-        // A timed session in its last five minutes: the heads-up says a tap adds an hour.
-        if session.warned, case .date = session.until { return extend(by: 3600) }
-        stop(reason: "Stopped.")
+    /// What the Keep Awake shortcut does for the session that is running.
+    enum ShortcutResponse: Equatable {
+        case startScreenOn
+        /// Away with this end. Switching modes keeps a timer or an app condition.
+        case startAway(Until)
+        case extend(TimeInterval)
+        case stop
     }
 
-    /// Hyper+/ hold: Away (or switch to it); hold again while Away to stop.
-    func holdDefault() {
-        if session?.dimsWhenIdle == true { stop(reason: "Stopped.") } else { startAway() }
+    /// Tap: Screen stays on; tap again to stop. A timed session in its last five
+    /// minutes has shown the heads-up, which says a tap adds an hour.
+    static func tapResponse(to session: Session?) -> ShortcutResponse {
+        guard let session else { return .startScreenOn }
+        if session.warned, case .date = session.until { return .extend(3600) }
+        return .stop
     }
+
+    /// Hold: Away, or switch the running session to it; hold again while Away to stop.
+    static func holdResponse(to session: Session?) -> ShortcutResponse {
+        guard let session else { return .startAway(.indefinitely) }
+        return session.dimsWhenIdle ? .stop : .startAway(session.until)
+    }
+
+    /// Where a switch to Away should end: the running session's end, if there is one.
+    static func awayEnd(switchingFrom session: Session?) -> Until { session?.until ?? .indefinitely }
+
+    private func perform(_ response: ShortcutResponse) {
+        switch response {
+        case .startScreenOn: startScreenOn()
+        case let .startAway(until): startAway(until: until)
+        case let .extend(seconds): extend(by: seconds)
+        case .stop: stop(reason: "Stopped.")
+        }
+    }
+
+    func toggleDefault() { perform(Self.tapResponse(to: session)) }
+
+    func holdDefault() { perform(Self.holdResponse(to: session)) }
 
     /// Away: the Mac stays awake and never locks, so you (and agents) can always get in.
     /// The built-in screen dims after a couple of idle minutes and wakes on any input.
@@ -180,7 +205,8 @@ final class KeepAwake {
 
     /// Dims the screen now and keeps the Mac awake and unlocked (Away mode).
     func sleepDisplayNow() {
-        if session?.dimsWhenIdle == true { dimmer.start(dimNow: true) } else { startAway(dimNow: true) }
+        if session?.dimsWhenIdle == true { dimmer.start(dimNow: true) }
+        else { startAway(until: Self.awayEnd(switchingFrom: session), dimNow: true) }
     }
 
     /// `forget` is false only when Tweaks quits, so the next launch can resume the session.
@@ -556,7 +582,7 @@ final class KeepAwake {
 
     // MARK: - Labels
 
-    /// The Keep Awake panel (hold Hyper+/, or click the menu bar cup).
+    /// The Keep Awake panel (its own shortcut, the menu bar icon, or tweaks://awake/menu).
     func showMenu() {
         KeepAwakePanelController.shared.toggle(self)
     }
@@ -643,9 +669,10 @@ final class KeepAwake {
 
     // MARK: - tweaks://awake links
 
-    /// tweaks://awake?minutes=60 | ?hours=2 | ?until=18:30 | ?app=com.adobe.ame.application.26
-    /// | ?done=render|downloads|upload|copy (&display=1&power=1), tweaks://awake/stop,
-    /// tweaks://awake/toggle, tweaks://awake/menu
+    /// tweaks://awake/away | /screenon | /screenoff (or /dark) | /stop | /toggle | /menu, and
+    /// tweaks://awake?minutes=60 | ?hours=2 | ?until=18:30 | ?app=<bundle id>
+    /// | ?done=render|downloads|upload|copy. Timed and job links keep the Mac awake but let
+    /// the display sleep unless &display=1 is added; &power=1 pauses them on battery.
     func handle(_ url: URL) {
         guard url.scheme == "tweaks", url.host() == "awake" else { return }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []

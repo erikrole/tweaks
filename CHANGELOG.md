@@ -25,6 +25,14 @@
   menu opens, and a result older than 30 seconds is read again while the previous
   one stays visible. Video alpha comes from what the track declares, not from the
   codec name; ProRes 4444 XQ has a readable name.
+- Keep Awake: the shortcuts switch now controls the shortcuts only. Turning it off
+  no longer ends a running session, and the status shows a session started from a
+  link or Settings instead of "Off".
+- Keep Awake: holding the shortcut to switch from Screen stays on to Away, and Dim
+  now, keep the session's end time or app instead of making it open-ended.
+- Keep Awake panel: the arrow keys move only between the two mode cards. Left and
+  right could select the hidden Stop item, so Return stopped the session with
+  nothing highlighted, and up and down did nothing.
 - The Keep Awake "ending soon" pill names the assigned shortcut, or leaves the hint
   out when none is assigned or the switch is off.
 - A quit cancelled by an update or an Overcast upload no longer leaves the next

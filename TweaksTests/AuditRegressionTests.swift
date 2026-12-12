@@ -177,3 +177,55 @@ final class AuditRegressionTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: "fileAutomationPausedUntil"))
     }
 }
+
+/// Keep Awake decisions that must not need a real power assertion to check.
+@MainActor
+final class KeepAwakeDecisionTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func session(_ until: KeepAwake.Until, away: Bool = false, warned: Bool = false) -> KeepAwake.Session {
+        .init(until: until, keepsDisplayOn: true, onlyOnPower: false, dimsWhenIdle: away, startedAt: now, warned: warned)
+    }
+
+    func testTapStartsStopsOrExtendsOnlyAfterTheHeadsUp() {
+        let end = KeepAwake.Until.date(now.addingTimeInterval(240))
+        XCTAssertEqual(KeepAwake.tapResponse(to: nil), .startScreenOn)
+        XCTAssertEqual(KeepAwake.tapResponse(to: session(.indefinitely)), .stop)
+        XCTAssertEqual(KeepAwake.tapResponse(to: session(.indefinitely, away: true)), .stop)
+        XCTAssertEqual(KeepAwake.tapResponse(to: session(end)), .stop, "no heads-up shown yet, so a tap still stops")
+        XCTAssertEqual(KeepAwake.tapResponse(to: session(end, warned: true)), .extend(3600))
+        XCTAssertEqual(KeepAwake.tapResponse(to: session(.done(.render), warned: true)), .stop)
+    }
+
+    func testHoldSwitchesToAwayWithoutDroppingTheEnd() {
+        let end = KeepAwake.Until.date(now.addingTimeInterval(7200))
+        let app = KeepAwake.Until.appQuits(pid: 42, name: "Media Encoder", launched: now)
+        XCTAssertEqual(KeepAwake.holdResponse(to: nil), .startAway(.indefinitely))
+        XCTAssertEqual(KeepAwake.holdResponse(to: session(.indefinitely)), .startAway(.indefinitely))
+        XCTAssertEqual(KeepAwake.holdResponse(to: session(end)), .startAway(end))
+        XCTAssertEqual(KeepAwake.holdResponse(to: session(app)), .startAway(app))
+        XCTAssertEqual(KeepAwake.holdResponse(to: session(end, away: true)), .stop)
+        XCTAssertEqual(KeepAwake.awayEnd(switchingFrom: session(.done(.upload))), .done(.upload), "Dim now keeps the end too")
+        XCTAssertEqual(KeepAwake.awayEnd(switchingFrom: nil), .indefinitely)
+    }
+
+    func testPanelArrowsOnlyReachTheVisibleCards() {
+        let ids = ["away", "screen-on"]
+        XCTAssertEqual(PanelModel.selection(after: "away", step: 1, in: ids), "screen-on")
+        XCTAssertEqual(PanelModel.selection(after: "screen-on", step: 1, in: ids), "away")
+        XCTAssertEqual(PanelModel.selection(after: "away", step: -1, in: ids), "screen-on")
+        XCTAssertEqual(PanelModel.selection(after: "stop", step: 1, in: ids), "away")
+
+        let domain = "TweaksPanel-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let model = PanelModel(keepAwake: KeepAwake(defaults: defaults))
+        XCTAssertEqual(model.modes.map(\.id), ids)
+        XCTAssertNil(model.stopItem)
+        for keyCode: UInt16 in [124, 125, 123, 126, 124, 124, 126] {
+            XCTAssertTrue(model.handleKey("", keyCode: keyCode))
+            XCTAssertTrue(ids.contains(model.selection), "arrow \(keyCode) left the cards")
+        }
+        XCTAssertEqual(model.selection, "screen-on")
+    }
+}

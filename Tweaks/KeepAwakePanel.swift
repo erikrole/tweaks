@@ -2,8 +2,8 @@ import AppKit
 import Observation
 
 /// The Keep Awake chooser: a floating panel centered near the top of the screen you're
-/// on, like Raycast. Arrow keys move, Return picks, number keys pick a duration, letters
-/// toggle options, Esc closes, and clicking elsewhere dismisses it.
+/// on, like Raycast. Arrow keys move between the two mode cards, Return starts the
+/// selected one, A/O/Z/S act directly, Esc closes, and clicking elsewhere dismisses it.
 @MainActor
 final class KeepAwakePanelController {
     static let shared = KeepAwakePanelController()
@@ -76,41 +76,30 @@ struct PanelItem: Identifiable {
     let run: @MainActor (KeepAwake) -> Void
 }
 
-struct PanelSection: Identifiable {
-    let id: String
-    let title: String
-    let items: [PanelItem]
-}
-
 /// The panel's choices and keyboard selection.
 @MainActor
 @Observable
 final class PanelModel {
     let endControls = SessionEndControls()
     let keepAwake: KeepAwake
-    private(set) var sections: [PanelSection] = []
+    /// The two mode cards. Only these take the keyboard selection.
+    let modes: [PanelItem] = [
+        PanelItem(id: "away", title: "Away", key: "A", symbol: "moon.fill",
+                  detail: "Awake and unlocked. Screen dims when idle.") { $0.startAway() },
+        PanelItem(id: "screen-on", title: "Screen on", key: "O", symbol: "sun.max.fill",
+                  detail: "Never dims or sleeps. For renders.") { $0.startScreenOn() },
+    ]
     var selection: String
     var onDone: (() -> Void)?
 
     init(keepAwake: KeepAwake) {
         self.keepAwake = keepAwake
         selection = keepAwake.session?.dimsWhenIdle == false ? "screen-on" : "away"
-        sections = buildSections()
     }
 
-    private var allItems: [PanelItem] { sections.flatMap(\.items) }
-
-    private func buildSections() -> [PanelSection] {
-        var items = [
-            PanelItem(id: "away", title: "Away", key: "A", symbol: "moon.fill",
-                      detail: "Awake and unlocked. Screen dims when idle.") { $0.startAway() },
-            PanelItem(id: "screen-on", title: "Screen on", key: "O", symbol: "sun.max.fill",
-                      detail: "Never dims or sleeps. For renders.") { $0.startScreenOn() },
-        ]
-        if keepAwake.session != nil {
-            items.append(PanelItem(id: "stop", title: "Stop", key: "S") { $0.stop(reason: "Stopped.") })
-        }
-        return [PanelSection(id: "mode", title: "Mode", items: items)]
+    /// Shown as a link, never as a card: it has its own key and can't be reached with the arrows.
+    var stopItem: PanelItem? {
+        keepAwake.session == nil ? nil : PanelItem(id: "stop", title: "Stop", key: "S") { $0.stop(reason: "Stopped.") }
     }
 
     /// The card for the running mode, if one is.
@@ -141,17 +130,15 @@ final class PanelModel {
         switch keyCode {
         case 53: onDone?(); return true // Esc
         case 36, 76: // Return, Enter
-            if let item = allItems.first(where: { $0.id == selection }) { run(item) }
+            if let item = modes.first(where: { $0.id == selection }) { run(item) }
             return true
-        case 123: move(by: -1); return true // ←
-        case 124: move(by: 1); return true // →
-        case 125: moveSection(by: 1); return true // ↓
-        case 126: moveSection(by: -1); return true // ↑
+        case 123, 126: move(by: -1); return true // ←, ↑
+        case 124, 125: move(by: 1); return true // →, ↓
         default: break
         }
         let key = characters.lowercased()
         if key == "z" { dimNow(); return true }
-        if let item = allItems.first(where: { $0.key?.lowercased() == key }) {
+        if let item = (modes + [stopItem].compactMap { $0 }).first(where: { $0.key?.lowercased() == key }) {
             run(item)
             return true
         }
@@ -159,19 +146,15 @@ final class PanelModel {
     }
 
     private func move(by step: Int) {
-        let items = allItems
-        guard let index = items.firstIndex(where: { $0.id == selection }) else { return }
-        selection = items[(index + step + items.count) % items.count].id
+        selection = Self.selection(after: selection, step: step, in: modes.map(\.id))
     }
 
-    private func moveSection(by step: Int) {
-        guard let sectionIndex = sections.firstIndex(where: { $0.items.contains { $0.id == selection } }),
-              let itemIndex = sections[sectionIndex].items.firstIndex(where: { $0.id == selection })
-        else { return }
-        let target = sections[(sectionIndex + step + sections.count) % sections.count]
-        selection = target.items[min(itemIndex, target.items.count - 1)].id
+    /// Wraps around the visible cards. A selection that isn't a card starts from the first.
+    static func selection(after current: String, step: Int, in ids: [String]) -> String {
+        guard !ids.isEmpty else { return current }
+        guard let index = ids.firstIndex(of: current) else { return ids[0] }
+        return ids[((index + step) % ids.count + ids.count) % ids.count]
     }
-
 }
 
 /// A borderless panel that can take keyboard focus without activating Tweaks.
@@ -257,7 +240,7 @@ final class KeepAwakePanelRoot: NSView {
         addSubview(status)
         y += title.frame.height + 44
 
-        let modes = model.sections.flatMap(\.items).filter { $0.id != "stop" }
+        let modes = model.modes
         let gap: CGFloat = 10
         let cardWidth = (Self.width - inset * 2 - gap) / 2
         for (index, item) in modes.enumerated() {
@@ -278,7 +261,7 @@ final class KeepAwakePanelRoot: NSView {
         let hint = label("⌥-click Away or press Z to dim now · esc", size: 10, color: .tertiaryLabelColor)
         hint.setFrameOrigin(NSPoint(x: inset, y: y + 3))
         addSubview(hint)
-        if let stop = model.sections.flatMap(\.items).first(where: { $0.id == "stop" }) {
+        if let stop = model.stopItem {
             let button = TextLink(title: "Stop  S", color: .systemRed) { [weak self] in self?.model.run(stop) }
             button.setFrameOrigin(NSPoint(x: Self.width - inset - button.frame.width, y: y))
             addSubview(button)

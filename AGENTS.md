@@ -157,7 +157,12 @@ access to their normal caches/test services; a sandbox denial is not a test resu
   started. Reject invalid deadlines and stale app launch identities without replacing
   a session. `tweaks://awake` link parsing goes through the pure
   `KeepAwake.linkRequest`; an invalid link (unknown path, unusable time, job or app)
-  must never start or replace a session. Settings no longer offers a menu-bar
+  must never start or replace a session. The `keepAwakeHotKey` switch owns the
+  shortcuts only: it must not stop, block or hide a session started another way.
+  Tap and hold go through the pure `tapResponse`/`holdResponse`; a switch to Away
+  keeps the running session's end. Tests must not start a real session (it takes a
+  power assertion and a status item); test those seams and `PanelModel` instead.
+  Panel arrows select only the visible mode cards. Settings no longer offers a menu-bar
   countdown switch; `keepAwakeCountdown` is read (default on) but has no writer, so
   visible countdowns must not depend on it. Dynamic
   date/app controls must request scroll-document measurement. New pause shortcuts
