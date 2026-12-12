@@ -2,6 +2,15 @@
 
 ## Current state
 
+[0.1.15](https://github.com/erikrole/tweaks/releases/tag/v0.1.15) (build 19, tag
+on `a6a4ed9`) shipped fixes from an independent review of 0.1.14: share identity by
+server, share addresses without passwords, installer identity rechecks, and Keep
+Awake dimmer, power-only, panel Dim now and link fixes. It is installed on the
+MacBook Pro. Still open from that review: incomplete open-file scans beyond
+truncation, extracted items reprocessed, silent unzip and invite failures,
+green-button restore for clamped windows, the VPN reminder default, notifications
+while frontmost, and the lower-severity items in the review.
+
 [0.1.14](https://github.com/erikrole/tweaks/releases/tag/v0.1.14) (build 18, tag
 on `e32e79f`) shipped the per-tweak audit fixes (copied-link encoding and
 clipboard restore, strict `tweaks://awake` link parsing, sleep eject through

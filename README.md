@@ -355,6 +355,11 @@ Sparkle checks [erikrole/tweaks](https://github.com/erikrole/tweaks/releases) on
 See [CHANGELOG.md](CHANGELOG.md) for each release's changes and
 [releasing](docs/releasing.md) for release evidence.
 
+[Tweaks 0.1.15](https://github.com/erikrole/tweaks/releases/tag/v0.1.15), build 19,
+shipped fixes from an independent review of 0.1.14 on December 12, 2026: share
+identity, share addresses, installer checks and Keep Awake. The exact notarized
+app was installed over 0.1.14. A live Sparkle update was not run.
+
 [Tweaks 0.1.14](https://github.com/erikrole/tweaks/releases/tag/v0.1.14), build 18,
 shipped the per-tweak audit and Keep Awake fixes on December 11, 2026. The exact
 notarized app was installed over 0.1.13 and resumed the running Keep Awake

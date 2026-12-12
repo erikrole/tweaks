@@ -126,6 +126,18 @@ built locally with `release-macos.sh` (its pre-Sparkle form) from clean source
 - **Not run:** a live AppUpdater download and prepare from 0.1.11, and local installation.
 
 
+### Release: 0.1.15 (build 19)
+
+Tagged `v0.1.15` on `a6a4ed91187f995daf546c98b569f56d50895bb5` and published December 12, 2026.
+
+- **Assets:** `Tweaks-0.1.15-arm64.zip`, its `.sha256`, `appcast.xml` and `release-manifest.json`.
+- **ZIP SHA-256:** `d59a11b06d5e57fe26ac90662fb76a6a6a08331e22d573108305986ec7fe7d08`. It matched after downloading from GitHub, and the live `latest/download/appcast.xml` reports 0.1.15 build 19.
+- **Notarization:** Apple accepted submission `a0f1bc4b-59cb-424d-9342-63342b95c75e`.
+- **Fresh extraction:** passed deep/strict signing, stapler validation and Gatekeeper (`Notarized Developer ID`, Team `T26T3G8C7Q`). The app and the Finder Sync extension are 0.1.15 build 19 with the source revision above.
+- **Tests on the release sources:** Debug and Release suites passed 250 tests (3 opt-in skips), the package passed 21 tests, and the benchmarks exited 0.
+- **Local install:** 0.1.14 was quit normally and the exact notarized app was installed to Applications before publishing. It launched as 0.1.15 (19), the saved Keep Awake session resumed, Finder Sync registered at 0.1.15, and the first seconds logged no faults or layout warnings. Three error-level lines came from system frameworks (CoreAudio `AddInstanceForFactory`, Sparkle's gentle-reminder warning, one TCP reset).
+- **Not run:** a live Sparkle update from 0.1.14, a direct Accessibility trust check (the designated requirement is identical to the installed 0.1.14), a real disk-image install, and live share, Finder, NAS and sleep behaviour.
+
 ### Release: 0.1.14 (build 18)
 
 Tagged `v0.1.14` on `e32e79fdb002d4322c24bd6a4cf253a72f4b246c` and published December 11, 2026.
