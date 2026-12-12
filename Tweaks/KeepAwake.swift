@@ -193,9 +193,18 @@ final class KeepAwake {
 
     /// Away: the Mac stays awake and never locks, so you (and agents) can always get in.
     /// The built-in screen dims after a couple of idle minutes and wakes on any input.
+    /// A switch from a running session keeps its "only while plugged in" choice.
     func startAway(until: Until = .indefinitely, dimNow: Bool = false) {
-        start(until, dimsWhenIdle: true, announce: !dimNow)
-        dimmer.start(dimNow: dimNow)
+        start(until, onlyOnPower: session?.onlyOnPower, dimsWhenIdle: true, announce: !dimNow)
+        // `start` may already have ended the session (battery floor) or paused it on battery.
+        if dimNow, Self.dimmerMayRun(for: session) { dimmer.start(dimNow: true) }
+    }
+
+    /// The dimmer belongs to a live Away session that isn't paused on battery; its
+    /// activity declarations would otherwise keep a stopped or paused Mac awake.
+    static func dimmerMayRun(for session: Session?) -> Bool {
+        guard let session else { return false }
+        return session.dimsWhenIdle && !session.pausedOnBattery
     }
 
     /// Screen stays on, for renders and anything you want to watch.
@@ -205,8 +214,9 @@ final class KeepAwake {
 
     /// Dims the screen now and keeps the Mac awake and unlocked (Away mode).
     func sleepDisplayNow() {
-        if session?.dimsWhenIdle == true { dimmer.start(dimNow: true) }
-        else { startAway(until: Self.awayEnd(switchingFrom: session), dimNow: true) }
+        if session?.dimsWhenIdle == true {
+            if Self.dimmerMayRun(for: session) { dimmer.start(dimNow: true) }
+        } else { startAway(until: Self.awayEnd(switchingFrom: session), dimNow: true) }
     }
 
     /// `forget` is false only when Tweaks quits, so the next launch can resume the session.
@@ -676,8 +686,9 @@ final class KeepAwake {
     func handle(_ url: URL) {
         guard url.scheme == "tweaks", url.host() == "awake" else { return }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
-        func flag(_ name: String) -> Bool? { value(name).map { $0 == "1" || $0 == "true" } }
+        func value(_ name: String) -> String? { Self.linkValue(name, in: items) }
+        // A flag named without a value keeps the default.
+        func flag(_ name: String) -> Bool? { items.first { $0.name == name }?.value.map { $0 == "1" || $0 == "true" } }
         let display = flag("display")
         let power = flag("power")
 
@@ -697,6 +708,12 @@ final class KeepAwake {
         case .invalid:
             HUD.show("Keep Awake link ignored · check its time or name", symbol: "exclamationmark.triangle")
         }
+    }
+
+    /// A parameter named without a value (`?minutes`) is present and empty, so the
+    /// link is refused instead of being read as a bare `tweaks://awake`.
+    static func linkValue(_ name: String, in items: [URLQueryItem]) -> String? {
+        items.first { $0.name == name }.map { $0.value ?? "" }
     }
 
     enum LinkRequest: Equatable {
@@ -750,8 +767,10 @@ final class KeepAwake {
             return duration(hours, unit: 3600).map { .date(now.addingTimeInterval($0)) }
         }
         if let time {
-            let parts = time.split(separator: ":").compactMap { Int($0) }
-            guard parts.count == 2, (0..<24).contains(parts[0]), (0..<60).contains(parts[1]),
+            // Every field must be a number: "12:bad:30" is not 12:30.
+            let fields = time.split(separator: ":", omittingEmptySubsequences: false)
+            let parts = fields.compactMap { Int($0) }
+            guard fields.count == 2, parts.count == 2, (0..<24).contains(parts[0]), (0..<60).contains(parts[1]),
                   var date = calendar.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: now)
             else { return nil }
             if date <= now { date = calendar.date(byAdding: .day, value: 1, to: date) ?? date }

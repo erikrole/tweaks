@@ -150,7 +150,8 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
     two idle minutes and comes back on any key or mouse input. It doesn't dim while
     another process holds the display on, such as a video playing in Safari, Chrome,
     QuickTime or IINA; Tweaks' own hold and a `caffeinate -d` hold don't count.
-    **Dim now** (Z) starts Away already dimmed. The Mac
+    **Dim now** (Z) starts Away already dimmed; with a session running it keeps that
+    session's end unless you pick a new one in the panel. The Mac
     stays unlocked while Away runs. macOS manages keyboard backlighting. With the screen saver set to Never,
     Away leaves the macOS keyboard inactivity timer free to run.
   - **Screen stays on** (O): no dimming, no sleep, for renders or anything you

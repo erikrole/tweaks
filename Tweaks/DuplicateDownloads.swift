@@ -14,13 +14,14 @@ struct DuplicateMatch: Identifiable, Sendable {
 enum DuplicateFiles {
     static func find(for file: URL, in folder: URL, shouldContinue: () -> Bool = { true }) -> DuplicateMatch? {
         guard shouldContinue(), !hasResourceFork(file), let version = FileVersion.read(file), version.byteCount > 0,
+              !version.hasOtherLinks,
               let names = DownloadDirectory.names(in: folder) else { return nil }
         var newDigest: Data?
         for name in names.sorted() where !name.hasPrefix(".") && DownloadsWatcher.isFinishedDownload(named: name) {
             guard shouldContinue(), version.matches(file) else { return nil }
             let other = folder.appendingPathComponent(name, isDirectory: false)
             guard other != file, let candidate = FileVersion.read(other), candidate.byteCount == version.byteCount,
-                  !candidate.isSameFile(as: version), !hasResourceFork(other) else { continue }
+                  !candidate.isSameFile(as: version), !candidate.hasOtherLinks, !hasResourceFork(other) else { continue }
             do {
                 if newDigest == nil { newDigest = try digest(file, shouldContinue: shouldContinue) }
                 guard try digest(other, shouldContinue: shouldContinue) == newDigest,

@@ -48,6 +48,8 @@ final class DMGInstaller {
         guard let image = await Self.diskImagePath(for: volume),
               let app = try? await FileWork.run({ Self.singleApp(in: volume) })
         else { return }
+        // The file at this path when the image was identified; only that file is trashed later.
+        let imageVersion = try? await FileWork.run { FileVersion.read(image) }
 
         let name = app.deletingPathExtension().lastPathComponent
         let destination = URL(filePath: "/Applications").appending(path: app.lastPathComponent)
@@ -105,12 +107,20 @@ final class DMGInstaller {
         }
 
         let cleanupNote = await Self.finishImage(image, detach: { await Self.detach(volume) }, trash: { image in
-            try await FileWork.run { try FileManager.default.trashItem(at: image, resultingItemURL: nil) }
+            try await FileWork.run {
+                guard let imageVersion, imageVersion.identifies(image) else { throw ImageReplaced() }
+                try FileManager.default.trashItem(at: image, resultingItemURL: nil)
+            }
         })
         let notes = [recoveryNote, cleanupNote].compactMap { $0 }
         if !notes.isEmpty { Self.tell("Installed \(name)", notes.joined(separator: "\n\n")) }
         onAction?(notes.isEmpty ? "Installed \(name) and cleaned up its disk image." : "Installed \(name); review the recovery or cleanup message.")
-        _ = try? await NSWorkspace.shared.openApplication(at: destination, configuration: NSWorkspace.OpenConfiguration())
+        do { _ = try await NSWorkspace.shared.openApplication(at: destination, configuration: NSWorkspace.OpenConfiguration()) }
+        catch { onAction?("Installed \(name), but it could not be opened: \(error.localizedDescription)") }
+    }
+
+    struct ImageReplaced: LocalizedError {
+        var errorDescription: String? { "it could not be confirmed as the file that was mounted, so it was left alone." }
     }
 
     /// Retain an on-volume backup through the atomic replacement. If Trash fails,

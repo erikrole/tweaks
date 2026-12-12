@@ -60,6 +60,7 @@ struct FileVersion: Equatable, Sendable {
     private let device: dev_t
     private let inode: ino_t
     private let size: off_t
+    private let links: nlink_t
     private let modifiedSeconds: Int
     private let modifiedNanoseconds: Int
     private let changedSeconds: Int
@@ -67,11 +68,15 @@ struct FileVersion: Equatable, Sendable {
 
     var byteCount: Int64 { Int64(size) }
     func isSameFile(as other: FileVersion) -> Bool { device == other.device && inode == other.inode }
+    /// Another name, anywhere on the volume, refers to this file.
+    var hasOtherLinks: Bool { links > 1 }
+    /// The path still names this file, whatever its timestamps say.
+    func identifies(_ url: URL) -> Bool { Self.read(url).map(isSameFile(as:)) == true }
 
     static func read(_ url: URL) -> FileVersion? {
         var info = stat()
         guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
-        return FileVersion(device: info.st_dev, inode: info.st_ino, size: info.st_size,
+        return FileVersion(device: info.st_dev, inode: info.st_ino, size: info.st_size, links: info.st_nlink,
                            modifiedSeconds: info.st_mtimespec.tv_sec, modifiedNanoseconds: info.st_mtimespec.tv_nsec,
                            changedSeconds: info.st_ctimespec.tv_sec, changedNanoseconds: info.st_ctimespec.tv_nsec)
     }

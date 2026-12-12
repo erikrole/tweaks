@@ -50,19 +50,73 @@ final class AuditRegressionTests: XCTestCase {
         XCTAssertTrue(cleaner.status.contains("unchanged"))
     }
 
+    func testFailedRestoreKeepsTheCleanedLinkAndCanBeRetried() {
+        let link = "https://example.com/?id=1&utm_source=x"
+        pasteboard.setString(link, forType: .string)
+        var writes = 0
+        let cleaner = LinkCleaner(defaults: defaults, pasteboard: pasteboard, writeItems: { board, items in
+            writes += 1
+            return writes == 2 ? false : board.writeObjects(items) // the first restore attempt fails
+        })
+        XCTAssertTrue(cleaner.cleanNow())
+        XCTAssertFalse(cleaner.restoreOriginal())
+        XCTAssertEqual(pasteboard.string(forType: .string), "https://example.com/?id=1", "a failed restore must not empty the clipboard")
+        XCTAssertTrue(cleaner.canRestore, "the original stays available")
+        XCTAssertTrue(cleaner.restoreOriginal())
+        XCTAssertEqual(pasteboard.string(forType: .string), link)
+    }
+
+    func testAWindowOfUnknownKindIsNotCountedAsClosed() {
+        XCTAssertEqual(LastWindowQuitter.standardWindowCount(subroles: []), 0)
+        XCTAssertEqual(LastWindowQuitter.standardWindowCount(subroles: [kAXStandardWindowSubrole, kAXDialogSubrole]), 1)
+        XCTAssertNil(LastWindowQuitter.standardWindowCount(subroles: [nil]))
+        XCTAssertNil(LastWindowQuitter.standardWindowCount(subroles: [kAXDialogSubrole, nil]))
+    }
+
+    func testAFileWithAnotherHardLinkIsNeverOfferedAsADuplicate() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "tweaks-audit-links-\(UUID().uuidString)")
+        let folder = root.appending(path: "Downloads"), elsewhere = root.appending(path: "Elsewhere")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = folder.appending(path: "Old.txt"), new = folder.appending(path: "New.txt")
+        try Data("same content".utf8).write(to: old)
+        try Data("same content".utf8).write(to: new)
+        XCTAssertNotNil(DuplicateFiles.find(for: new, in: folder))
+        try FileManager.default.linkItem(at: new, to: elsewhere.appending(path: "New link.txt"))
+        XCTAssertNil(DuplicateFiles.find(for: new, in: folder), "trashing the new copy would leave its other name behind")
+        try FileManager.default.removeItem(at: elsewhere.appending(path: "New link.txt"))
+        try FileManager.default.linkItem(at: old, to: elsewhere.appending(path: "Old link.txt"))
+        XCTAssertNil(DuplicateFiles.find(for: new, in: folder))
+    }
+
+    func testAnImageReplacedAtItsPathIsNotTheSameFile() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "tweaks-audit-image-\(UUID().uuidString).dmg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("first".utf8).write(to: file)
+        let version = try XCTUnwrap(FileVersion.read(file))
+        XCTAssertTrue(version.identifies(file))
+        try Data("another download".utf8).write(to: file, options: .atomic)
+        XCTAssertFalse(version.identifies(file))
+    }
+
     // MARK: Keep Awake links
 
     private func request(_ link: String) -> KeepAwake.LinkRequest {
         let url = URL(string: link)!
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        return KeepAwake.linkRequest(path: url.path(), value: { name in items.first { $0.name == name }?.value }, now: now)
+        return KeepAwake.linkRequest(path: url.path(), value: { KeepAwake.linkValue($0, in: items) }, now: now)
     }
 
     func testLinksThatNameSomethingUnusableStartNothing() {
         for link in ["tweaks://awake?minutes=abc", "tweaks://awake?minutes=0", "tweaks://awake?minutes=-5",
                      "tweaks://awake?minutes=1e9", "tweaks://awake?hours=inf", "tweaks://awake?until=25:00",
                      "tweaks://awake?until=2026-12-12T08:00", "tweaks://awake?done=nope", "tweaks://awake?app=",
-                     "tweaks://awake/unknown", "tweaks://awake?minutes=abc&done=render"] {
+                     "tweaks://awake/unknown", "tweaks://awake?minutes=abc&done=render",
+                     // Named without a value, or with a field that isn't a number.
+                     "tweaks://awake?minutes", "tweaks://awake?hours", "tweaks://awake?until", "tweaks://awake?done",
+                     "tweaks://awake?app", "tweaks://awake?until=12:bad:30", "tweaks://awake?until=12::30",
+                     "tweaks://awake?until=:30"] {
             XCTAssertEqual(request(link), .invalid, link)
         }
     }
@@ -207,6 +261,21 @@ final class KeepAwakeDecisionTests: XCTestCase {
         XCTAssertEqual(KeepAwake.holdResponse(to: session(end, away: true)), .stop)
         XCTAssertEqual(KeepAwake.awayEnd(switchingFrom: session(.done(.upload))), .done(.upload), "Dim now keeps the end too")
         XCTAssertEqual(KeepAwake.awayEnd(switchingFrom: nil), .indefinitely)
+    }
+
+    func testTheDimmerOnlyRunsForALiveUnpausedAwaySession() {
+        XCTAssertFalse(KeepAwake.dimmerMayRun(for: nil), "a session stopped at the battery floor must not dim")
+        XCTAssertFalse(KeepAwake.dimmerMayRun(for: session(.indefinitely)))
+        XCTAssertTrue(KeepAwake.dimmerMayRun(for: session(.indefinitely, away: true)))
+        var paused = session(.indefinitely, away: true)
+        paused.pausedOnBattery = true
+        XCTAssertFalse(KeepAwake.dimmerMayRun(for: paused))
+    }
+
+    func testPanelDimNowKeepsARunningEndUnlessOneWasPicked() {
+        XCTAssertTrue(PanelModel.dimNowKeepsEnd(sessionRunning: true, userChoseEnd: false))
+        XCTAssertFalse(PanelModel.dimNowKeepsEnd(sessionRunning: true, userChoseEnd: true))
+        XCTAssertFalse(PanelModel.dimNowKeepsEnd(sessionRunning: false, userChoseEnd: false))
     }
 
     func testPanelArrowsOnlyReachTheVisibleCards() {

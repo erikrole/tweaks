@@ -46,13 +46,15 @@ final class SessionEndControls: NSStackView {
     let app = NSPopUpButton()
     let error = NSTextField(wrappingLabelWithString: "")
     private var apps: [SessionApp] = []
+    /// Whether the end was picked here, as opposed to left at the control's default.
+    private(set) var userChoseEnd = false
     var onLayoutChange: (() -> Void)?
 
     init() {
         super.init(frame: .zero)
         orientation = .vertical; alignment = .leading; spacing = 6; detachesHiddenViews = true
         choice.addItems(withTitles: SessionEndChoice.allCases.map(\.title))
-        choice.target = self; choice.action = #selector(changed)
+        choice.target = self; choice.action = #selector(picked)
         choice.setAccessibilityLabel("Keep Awake duration")
         date.datePickerStyle = .textFieldAndStepper
         date.datePickerElements = [.yearMonthDay, .hourMinute]
@@ -73,6 +75,10 @@ final class SessionEndControls: NSStackView {
         apps = SessionApp.running()
         app.removeAllItems(); app.addItems(withTitles: apps.map(\.name))
         if let selected, let index = apps.firstIndex(of: selected) { app.selectItem(at: index) }
+    }
+    @objc private func picked() {
+        userChoseEnd = true
+        changed()
     }
     @objc func changed() {
         let selected = SessionEndChoice(rawValue: choice.indexOfSelectedItem) ?? .indefinitely

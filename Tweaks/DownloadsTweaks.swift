@@ -134,7 +134,8 @@ final class DownloadsWatcher {
         guard let items = try? FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil),
               !items.isEmpty, shouldContinue()
         else { return }
-        guard version.matches(archive) else { onDeferred(); return }
+        // Reopened while extracting: timestamps may not show it, so ask again before publishing.
+        guard version.matches(archive), !OpenFiles.isOpen(archive.path) else { onDeferred(); return }
         do {
             // Once the move starts, finish this transaction even if settings change.
             if items.count == 1 {
@@ -142,7 +143,10 @@ final class DownloadsWatcher {
             } else {
                 try FileManager.default.moveItem(at: staging, to: uniqueURL(for: archive.deletingPathExtension().lastPathComponent, in: folder))
             }
-            if version.matches(archive) {
+            if version.matches(archive), OpenFiles.isOpen(archive.path) {
+                // Already published; deferring would extract it a second time.
+                onAction("Extracted \(archive.lastPathComponent). The archive is in use and was kept.")
+            } else if version.matches(archive) {
                 try FileManager.default.trashItem(at: archive, resultingItemURL: nil)
                 onAction("Extracted \(archive.lastPathComponent) and moved its archive to the Trash.")
             } else { onDeferred() }

@@ -82,6 +82,8 @@ enum OpenFiles {
             var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(size) / MemoryLayout<proc_fdinfo>.size + 16)
             let got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count * MemoryLayout<proc_fdinfo>.size))
             guard got > 0 else { continue }
+            // A full buffer means descriptors opened since the size query may be missing.
+            guard Int(got) < fds.count * MemoryLayout<proc_fdinfo>.size else { return nil }
             let uses = fds.prefix(Int(got) / MemoryLayout<proc_fdinfo>.size).contains { fd in
                 guard fd.proc_fdtype == PROX_FDTYPE_VNODE else { return false }
                 var info = vnode_fdinfo()

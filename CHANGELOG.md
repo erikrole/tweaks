@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+From an independent review of 0.1.14:
+
+- Keep Awake: starting Away below the battery floor, or on battery with "only while
+  plugged in", no longer leaves the screen dimmer running after the session has
+  stopped or paused. Switching a session to Away keeps its "only while plugged in"
+  choice.
+- Keep Awake panel: Dim now (Z, or Option-click Away) keeps the running session's end
+  unless you picked a new end in the panel. 0.1.14 fixed this only for links and
+  the shortcut.
+- `tweaks://awake` links: a parameter with no value (`?minutes`, `?done`, `?app`) and a
+  time with a field that isn't a number (`?until=12:bad:30`) are now refused. 0.1.14
+  still started a session for these.
+- Restore Original: if macOS can't write the original back, the cleaned link is put
+  back and the original stays available for another try, instead of an empty
+  clipboard.
+- Disk images: the downloaded image is moved to the Trash only if it is still the
+  file that was mounted. An app that installs but fails to open is reported.
+- Unzip: an archive reopened during extraction is left for later, or kept if its
+  contents were already published.
+- Duplicate downloads: a file that has another hard link anywhere is never offered.
+- Quit on last window: a window whose kind can't be read no longer counts as closed.
+- Open-file checks treat a truncated descriptor list as "in use".
+
 ## 0.1.14 — 2026-12-11
 
 - Copied links: the parameters that stay are kept byte-for-byte (a kept `%2B`

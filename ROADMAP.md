@@ -11,6 +11,12 @@ detection, clearer Settings descriptions) and the Keep Awake switch, shortcut an
 panel fixes. See [CHANGELOG](CHANGELOG.md). The notarized app is installed on the
 MacBook Pro; a live Sparkle update from 0.1.13 was not run.
 
+Unreleased on `main`: fixes from an independent review of 0.1.14 (Keep Awake dimmer
+after a stopped or paused start, power-only carry, panel Dim now, valueless link
+parameters, Restore Original on a failed write, disk-image identity before Trash,
+reopened archives, hard-linked duplicates, unreadable window kinds). See
+[CHANGELOG](CHANGELOG.md). The installed 0.1.14 does not have them.
+
 [0.1.13](https://github.com/erikrole/tweaks/releases/tag/v0.1.13) (build 17, tag
 on `c128ad4`) moved updates to Sparkle through the `AppUpdaterSparkle` product.
 Sparkle shows its own update window; **Install updates on quit** stays optional.

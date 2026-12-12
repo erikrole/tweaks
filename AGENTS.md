@@ -162,6 +162,10 @@ access to their normal caches/test services; a sandbox denial is not a test resu
   Tap and hold go through the pure `tapResponse`/`holdResponse`; a switch to Away
   keeps the running session's end. Tests must not start a real session (it takes a
   power assertion and a status item); test those seams and `PanelModel` instead.
+  A switch to Away also keeps `onlyOnPower`, and the dimmer starts only through
+  `dimmerMayRun` (a live, unpaused Away session). Panel Dim now keeps the running end
+  unless an end was picked in that panel. A link parameter named without a value is
+  present and empty (`linkValue`), so the link is refused.
   Panel arrows select only the visible mode cards. Settings no longer offers a menu-bar
   countdown switch; `keepAwakeCountdown` is read (default on) but has no writer, so
   visible countdowns must not depend on it. Dynamic

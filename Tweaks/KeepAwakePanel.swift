@@ -109,9 +109,16 @@ final class PanelModel {
         return session.keepsDisplayOn ? "screen-on" : nil
     }
 
+    /// Dim now keeps the running session's end unless an end was picked in this panel.
+    static func dimNowKeepsEnd(sessionRunning: Bool, userChoseEnd: Bool) -> Bool { sessionRunning && !userChoseEnd }
+
     func dimNow() {
-        guard let until = endControls.resolve() else { return }
-        keepAwake.startAway(until: until, dimNow: true)
+        if Self.dimNowKeepsEnd(sessionRunning: keepAwake.session != nil, userChoseEnd: endControls.userChoseEnd) {
+            keepAwake.sleepDisplayNow()
+        } else {
+            guard let until = endControls.resolve() else { return }
+            keepAwake.startAway(until: until, dimNow: true)
+        }
         onDone?()
     }
 
