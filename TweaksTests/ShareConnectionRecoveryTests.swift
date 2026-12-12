@@ -253,6 +253,24 @@ final class ShareConnectionRecoveryTests: XCTestCase {
         XCTAssertEqual(state.withLock { $0.attempts }, 1)
     }
 
+    func testAShareTheSystemReportsConnectedUnderAnotherNameIsNotMountedTwice() async {
+        let alias = NetworkShares.Share(mountPoint: share.mountPoint, serverURL: URL(string: "smb://files.example.org/\(ShareAddress.sharePath(url))")!)
+        let state = ShareTestState()
+        state.withLock { $0.shares = [alias] }
+        func mounter(_ result: ShareMountResult) -> ShareMounter {
+            ShareMounter(safety: ShareMountSafety(), mounted: { state.withLock { $0.shares } }, attempt: { _, _, terminal in
+                defer { terminal() }
+                state.withLock { $0.attempts += 1 }; return result
+            }, recover: { _ in false }, directory: { _ in nil }, clock: { 1000 }, resetDate: { 0 }, saveResetDate: { _ in }, log: { _ in })
+        }
+        XCTAssertFalse(ShareAddress.isSameShare(url, alias.serverURL), "the fixture must be a different full name")
+        let refused = await mounter(.failed(EAUTH)).mount(url)
+        XCTAssertFalse(refused, "another server's share of the same name does not count on its own")
+        let confirmed = await mounter(.mounted).mount(url)
+        XCTAssertTrue(confirmed, "only the system's own answer establishes the alias")
+        XCTAssertEqual(state.withLock { $0.attempts }, 2)
+    }
+
     func testLaterNetworkCheckCanRecoverAQuarantinedRequest() async {
         let state = ShareTestState(), share = share
         let mounter = ShareMounter(safety: ShareMountSafety(), mounted: { state.withLock { $0.shares } }, attempt: { _, _, terminal in

@@ -88,6 +88,19 @@ final class DMGInstaller {
                 return
             }
             guard accepts(session) else { await Self.remove(staging); return }
+            // Applications may have changed while the question was on screen, or while
+            // the app quit (some install their own update then). Asked again just before replacing.
+            func approvalHolds() async -> Bool {
+                let stillThere = (try? await FileWork.run { FileManager.default.fileExists(atPath: destination.path) }) == true
+                let installedNow = stillThere ? await AppIdentity.read(destination) : nil
+                if Self.stillApproved(staged: await AppIdentity.read(staging), incoming: incoming,
+                                      installedNow: installedNow, installed: installed) { return true }
+                await Self.remove(staging)
+                onAction?("Did not install \(name): the app or its copy changed after you approved it.")
+                Self.tell("Didn't install \(name)", "\(name) in Applications, or the copy from the disk image, changed after you approved the install. Nothing was replaced. Open the disk image again to retry.")
+                return false
+            }
+            guard await approvalHolds() else { return }
             if installed != nil {
                 guard await Self.quitAndWait(bundleID: incoming.bundleID ?? installed?.bundleID) else {
                     await Self.remove(staging)
@@ -95,6 +108,7 @@ final class DMGInstaller {
                     return
                 }
                 guard accepts(session) else { await Self.remove(staging); return }
+                guard await approvalHolds() else { return }
                 recoveryNote = try await FileWork.run { try Self.replaceApp(at: destination, with: staging) }
             } else {
                 try await FileWork.run { try FileManager.default.moveItem(at: staging, to: destination) }
@@ -147,14 +161,29 @@ final class DMGInstaller {
     /// Why an install should be refused, or nil if it's fine.
     static func problem(installing incoming: AppIdentity, over installed: AppIdentity?) -> String? {
         guard let installed else { return nil }
-        if let new = incoming.teamID, let old = installed.teamID, new != old {
-            return "It's signed by a different developer than the \(installed.name) you have, so it may not be the same app."
+        if incoming.bundleID != installed.bundleID {
+            return "It isn't the same app as the \(installed.name) you have; only the name matches."
         }
-        if let new = incoming.version, let old = installed.version,
-           new.compare(old, options: .numeric) == .orderedAscending {
-            return "It's an older version (\(new)) than the one you have (\(old))."
+        // An installed app with a developer or a version needs both from its replacement.
+        if let old = installed.teamID, incoming.teamID != old {
+            return incoming.teamID == nil
+                ? "It isn't signed by the developer of the \(installed.name) you have."
+                : "It's signed by a different developer than the \(installed.name) you have, so it may not be the same app."
+        }
+        if let old = installed.version {
+            guard let new = incoming.version else { return "Its version can't be read, so it can't be compared with the one you have (\(old))." }
+            if new.compare(old, options: .numeric) == .orderedAscending {
+                return "It's an older version (\(new)) than the one you have (\(old))."
+            }
         }
         return nil
+    }
+
+    /// Whether the copy about to be installed, and the app about to be replaced, are
+    /// still the ones the user approved.
+    static func stillApproved(staged: AppIdentity, incoming: AppIdentity, installedNow: AppIdentity?, installed: AppIdentity?) -> Bool {
+        staged.bundleID == incoming.bundleID && staged.version == incoming.version && staged.teamID == incoming.teamID
+            && installedNow == installed
     }
 
     private static func tell(_ title: String, _ message: String) {
@@ -268,12 +297,15 @@ struct AppIdentity: Equatable, Sendable {
     }
 
     private static func readSynchronously(_ url: URL) -> AppIdentity {
-        let bundle = Bundle(url: url)
-        let version = (bundle?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
-            ?? (bundle?.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+        // Read the file itself: Bundle caches by path, and an app replaced at the same
+        // path must be seen as it is now.
+        let plist = NSDictionary(contentsOf: url.appending(path: "Contents/Info.plist"))
+        let bundle = plist == nil ? Bundle(url: url) : nil
+        func info(_ key: String) -> String? { (plist?[key] as? String) ?? (bundle?.object(forInfoDictionaryKey: key) as? String) }
+        let version = info("CFBundleShortVersionString") ?? info("CFBundleVersion")
         return AppIdentity(
             name: url.deletingPathExtension().lastPathComponent,
-            bundleID: bundle?.bundleIdentifier,
+            bundleID: info("CFBundleIdentifier"),
             version: version,
             teamID: teamIdentifier(of: url)
         )

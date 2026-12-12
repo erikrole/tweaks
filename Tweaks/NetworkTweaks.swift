@@ -421,13 +421,70 @@ final class ShareAutoConnect {
     }
 
     /// Shares that are wanted but not mounted. A share counts as mounted when the same
-    /// share name is mounted from any address, so connecting by IP or an alias doesn't
-    /// lead to a second copy at /Volumes/users-1.
+    /// share is mounted from the same server under another of its addresses, so
+    /// connecting by IP or a short name doesn't lead to a second copy at /Volumes/users-1.
     nonisolated static func sharesToMount(wanted: [URL], mounted: [URL]) -> [URL] {
-        func shareName(_ url: URL) -> String {
-            url.path().split(separator: "/").first.map { String($0).lowercased() } ?? ""
+        wanted.filter { want in !mounted.contains { ShareAddress.isSameShare(want, $0) } }
+    }
+}
+
+/// Share addresses as the user types them and as the mount table reports them.
+enum ShareAddress {
+    static let schemes: Set<String> = ["smb", "cifs", "afp", "nfs", "https"]
+
+    /// Why this text can't be kept as a share, or nil when it can.
+    static func problem(_ text: String) -> String? {
+        guard let parts = URLComponents(string: text), let scheme = parts.scheme?.lowercased(),
+              let host = parts.host, !host.isEmpty else {
+            return "Enter a share address such as smb://server/share."
         }
-        let mountedNames = Set(mounted.map(shareName))
-        return wanted.filter { !mountedNames.contains(shareName($0)) }
+        guard schemes.contains(scheme) else { return "Use an smb, afp, nfs or https address." }
+        guard parts.password == nil else {
+            return "Leave the password out of the address. macOS asks for it when the share connects and keeps it in your Keychain."
+        }
+        guard parts.path.contains(where: { $0 != "/" }) else { return "Add the share name after the server, such as smb://server/share." }
+        return nil
+    }
+
+    /// The address without any password, for showing on screen.
+    static func display(_ text: String) -> String {
+        guard var parts = URLComponents(string: text), parts.password != nil else { return text }
+        parts.password = nil
+        return parts.string ?? text
+    }
+
+    /// The same export on the same server. An SMB or AFP mount names only the share,
+    /// so a wanted subfolder matches it; an NFS export is its whole, case-sensitive path.
+    static func isSameShare(_ a: URL, _ b: URL) -> Bool {
+        let first = sharePath(a), second = sharePath(b)
+        return !first.isEmpty && first == second && isSameServer(a.host() ?? "", b.host() ?? "")
+    }
+
+    static func sharePath(_ url: URL) -> String {
+        let parts = url.path().split(separator: "/").map(String.init)
+        if url.scheme?.lowercased() == "nfs" { return parts.joined(separator: "/") }
+        return parts.first?.lowercased() ?? ""
+    }
+
+    /// Two names for one server: the same name, a short name and its full name, a
+    /// `.local` name, or a numeric address beside a name (which can't be told apart
+    /// without a lookup). Two different full names, or two different numeric
+    /// addresses, are different servers.
+    static func isSameServer(_ a: String, _ b: String) -> Bool {
+        func tidy(_ host: String) -> String {
+            var host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            while host.hasSuffix(".") { host.removeLast() }
+            return host
+        }
+        func isNumeric(_ host: String) -> Bool {
+            host.contains(":") || (!host.isEmpty && host.allSatisfy { $0.isNumber || $0 == "." })
+        }
+        let a = tidy(a), b = tidy(b)
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        if a == b { return true }
+        if isNumeric(a) || isNumeric(b) { return isNumeric(a) != isNumeric(b) }
+        let first = a.split(separator: "."), second = b.split(separator: ".")
+        guard first.first == second.first else { return false }
+        return first.count == 1 || second.count == 1 || a.hasSuffix(".local") || b.hasSuffix(".local")
     }
 }

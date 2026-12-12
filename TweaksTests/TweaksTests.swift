@@ -579,12 +579,50 @@ final class HardeningTests: XCTestCase {
         XCTAssertNil(DMGInstaller.problem(installing: identity("2.10", team: "T1"), over: identity("2.9", team: "T1")))
         XCTAssertNotNil(DMGInstaller.problem(installing: identity("2.8", team: "T1"), over: identity("2.9", team: "T1")))
         XCTAssertNotNil(DMGInstaller.problem(installing: identity("3.0", team: "EVIL"), over: identity("2.9", team: "T1")))
+        // Missing developer or version data must not skip the comparison.
+        XCTAssertNotNil(DMGInstaller.problem(installing: identity("3.0", team: nil), over: identity("2.9", team: "T1")))
+        XCTAssertNotNil(DMGInstaller.problem(installing: identity(nil, team: "T1"), over: identity("2.9", team: "T1")))
+        XCTAssertNil(DMGInstaller.problem(installing: identity("3.0", team: "T1"), over: identity(nil, team: nil)), "an unsigned app can gain both")
+        let other = AppIdentity(name: "App", bundleID: "com.example.other", version: "3.0", teamID: "T1")
+        XCTAssertNotNil(DMGInstaller.problem(installing: other, over: identity("2.9", team: "T1")), "same name, different app")
+    }
+
+    func testInstallIsCalledOffWhenEitherAppChangedAfterApproval() {
+        let incoming = identity("3.0", team: "T1"), installed = identity("2.9", team: "T1")
+        let staged = AppIdentity(name: ".App.app.tweaks-staging", bundleID: "com.example.app", version: "3.0", teamID: "T1")
+        XCTAssertTrue(DMGInstaller.stillApproved(staged: staged, incoming: incoming, installedNow: installed, installed: installed))
+        XCTAssertTrue(DMGInstaller.stillApproved(staged: staged, incoming: incoming, installedNow: nil, installed: nil))
+        XCTAssertFalse(DMGInstaller.stillApproved(staged: staged, incoming: incoming, installedNow: identity("3.1", team: "T1"), installed: installed),
+                       "a newer app arrived while the question was open")
+        XCTAssertFalse(DMGInstaller.stillApproved(staged: staged, incoming: incoming, installedNow: installed, installed: nil))
+        XCTAssertFalse(DMGInstaller.stillApproved(staged: identity("3.0", team: nil), incoming: incoming, installedNow: installed, installed: installed))
     }
 
     func testAppIdentityReadsRealApp() async {
         let finder = await AppIdentity.read(URL(filePath: "/Applications/Safari.app"))
         XCTAssertEqual(finder.bundleID, "com.apple.Safari")
         XCTAssertNotNil(finder.version)
+    }
+
+    /// The installer reads its hidden staged copy, and reads Applications twice.
+    func testAppIdentityReadsAStagedCopyAndSeesAReplacedVersion() async throws {
+        let source = URL(filePath: "/System/Applications/Calculator.app")
+        let folder = FileManager.default.temporaryDirectory.appending(path: "tweaks-identity-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let staged = folder.appending(path: ".Calculator.app.tweaks-staging-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: source, to: staged)
+        let original = await AppIdentity.read(source), copy = await AppIdentity.read(staged)
+        XCTAssertEqual(original.bundleID, "com.apple.calculator")
+        XCTAssertNotNil(copy.version)
+        XCTAssertTrue(DMGInstaller.stillApproved(staged: copy, incoming: original, installedNow: nil, installed: nil),
+                      "an untouched staged copy must read as the app that was approved")
+        let plist = staged.appending(path: "Contents/Info.plist")
+        let info = try XCTUnwrap(NSMutableDictionary(contentsOf: plist))
+        info["CFBundleShortVersionString"] = "999.0"
+        try info.write(to: plist)
+        let changed = await AppIdentity.read(staged)
+        XCTAssertEqual(changed.version, "999.0", "a second read of the same path must not return a cached version")
     }
 
     func testOpenFileDetection() throws {
@@ -621,6 +659,34 @@ final class HardeningTests: XCTestCase {
     func testShareMatchedByNameAcrossAddresses() {
         let wanted = [URL(string: "smb://nas.example.edu/users")!]
         XCTAssertTrue(ShareAutoConnect.sharesToMount(wanted: wanted, mounted: [URL(string: "smb://10.1.2.3/users")!]).isEmpty)
+        XCTAssertTrue(ShareAutoConnect.sharesToMount(wanted: wanted, mounted: [URL(string: "smb://NAS/users")!]).isEmpty)
+        XCTAssertTrue(ShareAutoConnect.sharesToMount(wanted: wanted, mounted: [URL(string: "smb://nas.local./Users")!]).isEmpty)
+        XCTAssertTrue(ShareAutoConnect.sharesToMount(wanted: [URL(string: "smb://nas.example.edu/users/me/work")!],
+                                                     mounted: [URL(string: "smb://nas.example.edu/users")!]).isEmpty)
+    }
+
+    func testAnotherServersShareOfTheSameNameIsNotThisShare() {
+        let wanted = [URL(string: "smb://nas.example.edu/users")!]
+        for other in ["smb://files.example.edu/users", "smb://nas.example.org/users", "smb://nas2/users", "smb://nas.example.edu/media"] {
+            XCTAssertEqual(ShareAutoConnect.sharesToMount(wanted: wanted, mounted: [URL(string: other)!]), wanted, other)
+        }
+        XCTAssertEqual(ShareAutoConnect.sharesToMount(wanted: [URL(string: "smb://10.1.2.3/users")!], mounted: [URL(string: "smb://10.1.2.4/users")!]).count, 1)
+        // NFS exports are whole paths, not a first component.
+        let export = [URL(string: "nfs://nas.example.edu/export/projects")!]
+        XCTAssertEqual(ShareAutoConnect.sharesToMount(wanted: export, mounted: [URL(string: "nfs://nas.example.edu/export/home")!]), export)
+        XCTAssertTrue(ShareAutoConnect.sharesToMount(wanted: export, mounted: export).isEmpty)
+    }
+
+    func testShareAddressesWithPasswordsAreRefusedAndNeverShown() {
+        XCTAssertNil(ShareAddress.problem("smb://nas.example.edu/users"))
+        XCTAssertNil(ShareAddress.problem("smb://me@nas.example.edu/users"), "a user name alone is fine")
+        XCTAssertNotNil(ShareAddress.problem("smb://me:hunter2@nas.example.edu/users"))
+        XCTAssertNotNil(ShareAddress.problem("ftp://nas.example.edu/users"))
+        XCTAssertNotNil(ShareAddress.problem("smb://nas.example.edu"))
+        XCTAssertNotNil(ShareAddress.problem("smb://nas.example.edu/"))
+        XCTAssertNotNil(ShareAddress.problem("nas/users"))
+        XCTAssertEqual(ShareAddress.display("smb://me:hunter2@nas.example.edu/users"), "smb://me@nas.example.edu/users")
+        XCTAssertEqual(ShareAddress.display("smb://nas.example.edu/users"), "smb://nas.example.edu/users")
     }
 
     func testQuitNeedsTwoEmptyAnswers() {

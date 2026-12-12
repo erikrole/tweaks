@@ -57,6 +57,12 @@ access to their normal caches/test services; a sandbox denial is not a test resu
 - Window layout AX calls run on a dedicated serial queue, with bounded messaging
   timeouts and cancellation. Match the exact display arrangement and a unique
   app/window fingerprint; persist no raw window titles or document paths.
+- Share identity goes through `ShareAddress.isSameShare` (server equivalence plus
+  share path); never match by share name alone, except for the one case in
+  `ShareMounter.mount` where macOS itself reported the share connected. Share
+  addresses with passwords are refused and never displayed.
+- The DMG installer rechecks `stillApproved` after the dialog and again after the
+  app quits; `AppIdentity` reads Info.plist from disk, not a cached `Bundle`.
 - Share enablement uses `autoConnectShares`; configured URLs use
   `autoConnectShareURLs`. Preserve legacy migration and disabled intent. Pending
   sleep restores persist separately; cancellation must never discard them. Keep

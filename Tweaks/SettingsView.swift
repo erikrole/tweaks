@@ -387,7 +387,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         shownShares = shares
         sharesBox.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for share in shares {
-            let label = NSTextField(labelWithString: share)
+            let label = NSTextField(labelWithString: ShareAddress.display(share))
             label.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
             label.textColor = .labelColor
             label.lineBreakMode = .byTruncatingMiddle
@@ -762,7 +762,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     @objc func addShare() {
         let trimmed = shareField.stringValue.trimmingCharacters(in: .whitespaces)
-        guard let url = URL(string: trimmed), url.host() != nil, !settings.autoShares.contains(trimmed) else { return }
+        guard !trimmed.isEmpty, !settings.autoShares.contains(trimmed) else { return }
+        if let problem = ShareAddress.problem(trimmed) {
+            // Never leave a typed password sitting in the field.
+            if URLComponents(string: trimmed)?.password != nil { shareField.stringValue = ShareAddress.display(trimmed) }
+            let alert = NSAlert()
+            alert.messageText = "This share wasn't added"
+            alert.informativeText = problem
+            if let window = shareField.window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+            return
+        }
         settings.setAutoShares(settings.autoShares + [trimmed])
         shareField.stringValue = ""
     }

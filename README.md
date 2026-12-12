@@ -56,7 +56,9 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
 - When a disk image you downloaded mounts with a single app inside, Tweaks offers to
   copy it to Applications (the old copy goes to the Trash), eject the image, trash the
   `.dmg` and open the app. An app that fails the Gatekeeper check, is older than the
-  installed copy or comes from a different developer is not installed. If the old
+  installed copy, comes from a different developer, is a different app with the same
+  name, or has no readable developer or version when the installed copy has one, is
+  not installed. If Applications changes after you approve, nothing is replaced. If the old
   app cannot go to Trash, its recovery path is shown. If eject fails, the downloaded
   image is kept.
 - Optional duplicate-download review compares new files with existing files in
@@ -130,6 +132,9 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
   and app restarts; network changes trigger retries, with a one-minute retry after
   the initial attempts.
 - **Keep work shares connected** retries after dock, VPN route/DNS and wake changes.
+  A share counts as connected when it is mounted from the same server under any of
+  its usual names (short, full, `.local`, or a numeric address); a share of the same
+  name on another server does not count. Addresses must not contain a password.
   While the VPN settles, short retries only re-check whether the server is
   reachable; after a failed or timed-out mount, that share isn't tried again for
   five minutes. Mount requests

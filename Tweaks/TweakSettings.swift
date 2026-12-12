@@ -73,7 +73,7 @@ enum Tweak: String, CaseIterable, Identifiable, Sendable {
         case .muteIcon: "A speaker icon appears in the menu bar while sound is muted; click it to unmute."
         case .lowercaseExtensions: "Renames IMG_0001.JPG to IMG_0001.jpg as downloads land."
         case .calendarInvites: "Strips alarms, opens the invite in Fantastical, then moves the file to the Trash."
-        case .dmgInstaller: "When a downloaded disk image with one app mounts, offers to copy it to Applications, eject and trash the image, then open the app. Apps that fail the Gatekeeper check, are older than the installed copy or come from a different developer are not installed."
+        case .dmgInstaller: "When a downloaded disk image with one app mounts, offers to copy it to Applications, eject and trash the image, then open the app. Apps that fail the Gatekeeper check, are older than the installed copy, come from a different developer or are a different app with the same name are not installed."
         case .blockMusicLaunch: "Quits Music when the play/pause key launches it. Opening Music yourself still works."
         case .clearNotificationsHotKey: "Closes every notification on screen. Set the keys under Shortcuts."
         case .dismissShortcutNotifications: "Closes the banner Shortcuts shows while a shortcut runs."
@@ -89,7 +89,7 @@ enum Tweak: String, CaseIterable, Identifiable, Sendable {
         case .deviceVolumeLimits: "Apply your chosen limits when changing output devices or raising the volume. Devices with hardware-only volume controls are left alone."
         case .safeEjectHotKey: "Set a shortcut to eject idle external drives. Drives in use stay connected, and the processes using them are listed below."
         case .duplicateDownloads: "Compare new downloads with existing files in Downloads. Duplicate copies are kept for review instead of being unzipped or imported. Empty files and links are skipped."
-        case .autoConnectShares: "Reconnects the shares below after dock or VPN changes using your keychain. Recovers verified stuck connection attempts when no network shares are mounted. VPN sign-in may still be needed."
+        case .autoConnectShares: "Reconnects the shares below after dock or VPN changes using your keychain. Leave passwords out of the address. Recovers verified stuck connection attempts when no network shares are mounted. VPN sign-in may still be needed."
         case .vpnReconnectReminder: "If you leave the wired network with GlobalProtect turned off, one notification reminds you to reconnect it. Tweaks never connects, disconnects or reroutes the VPN."
         case .preferEthernetForVPN: "Moves a Wi-Fi-bound GlobalProtect connection to usable wired Ethernet, such as a USB or Thunderbolt dock. Wi-Fi briefly reconnects and stays available afterward. VPN sign-in rules still apply."
         }

@@ -1,8 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.1.15 — 2026-12-12
 
 From an independent review of 0.1.14:
+
+- Work shares: a share counts as connected only when it is mounted from the same
+  server (the same name, a short name and its full name, a `.local` name, or a
+  numeric address beside a name), not from any server with a share of that name.
+  An NFS export is matched by its whole path. A share macOS itself reports as
+  already connected under another server name is accepted and not mounted twice.
+- Work shares: an address containing a password is refused, with a message, and a
+  password in an already saved address is no longer shown in Settings. Only smb,
+  afp, nfs and https addresses with a share name are accepted.
+- Disk images: an app is replaced only by the same app (matching bundle
+  identifier). A copy with no readable developer or version is refused when the
+  installed app has one. The installed app and the staged copy are read again
+  after you approve and again after the app quits; if either changed, nothing is
+  replaced. App details are read from the file, not a cached bundle.
 
 - Keep Awake: starting Away below the battery floor, or on battery with "only while
   plugged in", no longer leaves the screen dimmer running after the session has
