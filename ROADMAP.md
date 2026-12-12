@@ -2,18 +2,26 @@
 
 ## Current state
 
-Unreleased hardening and Settings polish:
-- `EthernetHandoffWorker` and `VPNReminder` use retain/release `SCDynamicStoreContext` boxes so background SystemConfiguration callbacks cannot outlive their owners.
-- Subprocess invocations in `SafeEjectEngine` (`diskutil`), `DownloadsWatcher` (`ditto`), and `DMGInstaller` (`ditto`, `hdiutil`, `spctl`) use bounded deadlines via `FileWork.runProcess`.
-- `SleepEjector` groups mounted external volumes by physical disk/APFS container via `SafeEjectEngine.inventory()` before ejecting so multi-partition drives are never left half-mounted.
-- Settings adds a keyword search filter in the sidebar, refreshes Launch at Login on activation with an **Open Login Items…** button when approval is needed, and shows the current version, live update status/action button, and **Install updates on quit** toggle under General (`AppUpdater` pinned to `e40e410da1362a5fd4b88f5b479b34af9c530d5b`).
-- `ImageActions.show` reloads the Quick Image Actions window with new Finder selections whenever an export is not actively running.
-[0.1.12](https://github.com/erikrole/Tweaks/releases/tag/v0.1.12) (build 16) is the
-final classic updater release, from source `f936418b126a845fc5f8cea7de7817af439b2842`. It adds video-aware Away,
-lock-screen display sleep, Keep Awake relaunch resume, launch-time `tweaks://`
-links, Settings search and update controls, and the fixes from the
-[2026-11-29 audit](docs/audit-2026-11-29.md). Live updater download from 0.1.11
-has not been exercised for this release.
+Unreleased on `main`: fixes from the per-tweak audit (copied-link encoding and
+clipboard restore, strict `tweaks://awake` link parsing, sleep eject through
+`SafeEjectEngine` with no per-volume fallback, green-button pass-through,
+hardware-only wake volume, pause dates, Inspect Media retry/refresh and alpha
+detection, and clearer Settings descriptions). See [CHANGELOG](CHANGELOG.md).
+These have not been released or installed.
+
+[0.1.13](https://github.com/erikrole/tweaks/releases/tag/v0.1.13) (build 17, tag
+on `c128ad4`) moved updates to Sparkle through the `AppUpdaterSparkle` product.
+Sparkle shows its own update window; **Install updates on quit** stays optional.
+The installed classic 0.1.12 updated to it and relaunched from Applications, with
+Finder Sync still enabled. An isolated logout-reason quit left the previous build
+installed, and an approved ordinary quit installed the notarized candidate.
+
+[0.1.12](https://github.com/erikrole/tweaks/releases/tag/v0.1.12) (build 16) was the
+last classic AppUpdater release, from source `f936418b126a845fc5f8cea7de7817af439b2842`.
+It added video-aware Away, lock-screen display sleep, Keep Awake relaunch resume,
+launch-time `tweaks://` links, Settings search and update controls, bounded
+subprocesses, `SCDynamicStore` context lifetime guards, grouped multi-partition
+sleep eject, and the fixes from the [2026-11-29 audit](docs/audit-2026-11-29.md).
 
 [0.1.11](https://github.com/erikrole/Tweaks/releases/tag/v0.1.11) was published from source
 `105d1c94bda92e016da80327364d90a58f69de13`. The arm64 ZIP is Developer ID-signed,
@@ -31,6 +39,12 @@ handoff and retains its QR-authenticated account session after relaunch. A live
 two-file batch uploaded both MP3 and M4A test tones and confirmed each item in
 Overcast. iPhone appearance/playback has not been observed.
 See [verification](docs/overcast-2026-11-07.md).
+
+0.1.10 pinned AppUpdater to its quiet pill update notice.
+
+[0.1.8](https://github.com/erikrole/tweaks/releases/tag/v0.1.8), published
+October 23, added AppUpdater ZIP support. macOS 27, signing, notarization,
+fresh-extraction Gatekeeper checks, and the public update feed were verified.
 
 Version 0.1.7 repairs the confirmed SystemConfiguration context-release crash found
 during investigation of the CalDigit TS5 Plus incident. The reported system freeze
@@ -169,5 +183,8 @@ installation boundary.
   it does not by itself establish physical-input acceptance.
 - Continue the existing Finder plan's host-app Inspector and share robustness work
   after these measurements; this pass does not change entitlements or distribution.
-
-- October 23: [Tweaks 0.1.8](https://github.com/erikrole/Tweaks/releases/tag/v0.1.8) is published with AppUpdater ZIP support. macOS 27, signing, notarization, fresh-extraction Gatekeeper checks, and the public update feed are verified. Installed update/relaunch acceptance remains a separate check.
+- On the next Sparkle release, check install-on-quit while Tweaks is busy (Downloads,
+  disk-image install, Overcast upload), and the first Sparkle-to-Sparkle update.
+- Exercise the unreleased audit fixes in the installed app: sleep eject with idle,
+  busy and render-engine-held drives, the after-wake notice, green-button
+  pass-through, and wake volume on a hardware-volume output.

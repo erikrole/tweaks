@@ -46,6 +46,9 @@ access to their normal caches/test services; a sandbox denial is not a test resu
   every renderer matcher; PID reuse must not produce synthetic CPU spikes.
 - Finder's synchronous menu path must not wait on metadata or perform file I/O.
   `MetadataService.menuState(for:)` starts background work and returns cached state.
+  A failed or timed-out read is retried the next time the menu opens, and a result
+  older than 30 seconds is read again in the background while the previous one stays
+  visible; neither may make the menu path wait or do I/O.
 - Bundle/signature reads stay off the main actor through async `AppIdentity.read`.
   App replacement retains a recovery backup until Trash succeeds. A failed image
   eject must retain the downloaded image. Use disposable bundles for these tests.
@@ -109,7 +112,9 @@ access to their normal caches/test services; a sandbox denial is not a test resu
 - Safe eject resolves APFS containers to physical disks before grouping all mounted
   siblings. Unknown/multi-store mappings fail closed. Revalidate identities and
   render activity after querying open files; never use force. Tests inject the
-  backend and must not eject a real disk.
+  backend and must not eject a real disk. Eject before sleep goes through the same
+  `SafeEjectEngine` checks via an injected backend and must never fall back to a
+  looser per-volume eject; if drives can't be inspected, nothing is ejected.
 - Duplicate review hashes in streaming chunks on the download session queue, with
   cancellation. Revalidate identities and all bytes before explicit trash; skip
   resource forks and hard links. A duplicate bypasses automatic ZIP/invite actions.
@@ -150,7 +155,11 @@ access to their normal caches/test services; a sandbox denial is not a test resu
   (`stop(forget: false)`), and it resumes from app launch, never from `KeepAwake.init`.
 - Keep Awake duration/mode and pause pickers are session-only until explicitly
   started. Reject invalid deadlines and stale app launch identities without replacing
-  a session. Visible countdowns work with the menu-bar countdown disabled. Dynamic
+  a session. `tweaks://awake` link parsing goes through the pure
+  `KeepAwake.linkRequest`; an invalid link (unknown path, unusable time, job or app)
+  must never start or replace a session. Settings no longer offers a menu-bar
+  countdown switch; `keepAwakeCountdown` is read (default on) but has no writer, so
+  visible countdowns must not depend on it. Dynamic
   date/app controls must request scroll-document measurement. New pause shortcuts
   start unassigned and must not rewrite existing shortcut data.
 - After tests and installation, verify Accessibility against the actual signed
@@ -192,4 +201,15 @@ main-thread CPU. Its setup/drain are outside elapsed/CPU timing; delay includes 
 20 ms drain needed to catch a final synchronous stall. These profiles are skipped
 in ordinary test runs. Do not overlap compilation or other benchmarks with them.
 
-AppUpdater integration: `AppUpdate.swift` owns the pinned package instance. Keep automatic checks Release-only and exclude tests/CLI helpers. Permit updater termination only after `isAwaitingRelaunch`, then retain host save/busy/restore guards. Never add a forced-exit fallback for these guards.
+Updates use Sparkle through the `AppUpdaterSparkle` product of the `app-updater`
+package, pinned by revision in `project.yml`. `AppUpdate.swift` owns the single
+`StandardSparkleUpdater`; Sparkle shows its own update window and never downloads
+on its own (`SUAllowsAutomaticUpdates` is false). Keep launch checks Release-only and
+out of the XCTest host. In `applicationShouldTerminate`, a logout, restart or
+shutdown is never held up and never starts an update. An ordinary quit is cancelled
+while the updater is preparing an approved quit, or while it awaits relaunch and the
+host is busy. Only after the busy and Wi-Fi restore checks pass may
+`prepareForApprovedQuit` prepare an offered update, and only when **Install updates
+on quit** is on; its completion decides whether Tweaks exits. Never add a
+forced-exit fallback for these guards. Releases need the Sparkle EdDSA key in the
+login Keychain; see `docs/releasing.md`.

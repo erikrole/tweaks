@@ -1,89 +1,97 @@
 # Releasing Tweaks
 
 Tweaks is distributed directly as a signed and notarized Apple Silicon ZIP
-attached to a GitHub Release. Homebrew is intentionally deferred until the app
-has a stable release cadence.
+attached to a GitHub Release, with a Sparkle `appcast.xml` beside it. The app's
+feed is `https://github.com/erikrole/tweaks/releases/latest/download/appcast.xml`
+(`SPARKLE_FEED_URL` in `project.yml`), so every release must attach its own
+`appcast.xml`. Homebrew is intentionally deferred until the app has a stable
+release cadence.
+
+There is no release workflow in this repository; releases are built locally with
+`scripts/release-macos.sh` and published to GitHub by hand.
 
 ## Prerequisites
 
 - Apple Developer Program membership.
 - A **Developer ID Application** certificate and private key in the local
-  keychain or in the release workflow's imported keychain.
-- An App Store Connect API key authorized to submit notarization requests, or a
-  local `notarytool` keychain profile.
-- Xcode and XcodeGen.
+  keychain. The script picks the first one it finds unless `DEVELOPER_IDENTITY`
+  names one.
+- For notarization, one of: an `asc` profile (`ASC_PROFILE`), a `notarytool`
+  keychain profile (`NOTARY_PROFILE`), or an App Store Connect API key
+  (`NOTARY_KEY_ID`, `NOTARY_ISSUER_ID`, `NOTARY_PRIVATE_KEY_PATH`).
+- The Sparkle EdDSA private key in the login Keychain. Its public half must match
+  `SPARKLE_PUBLIC_ED_KEY` in `project.yml`, which the build writes to
+  `SUPublicEDKey`.
+- Xcode, XcodeGen and `python3`. The script fetches Sparkle's `generate_keys` and
+  `sign_update` tools itself by resolving packages into `build/release-packages/`.
 
-If the checkout does not have a Developer ID Application identity, the release
-script stops before archiving and explains what is missing.
+## Modes
 
-## Local release
-
-Use a keychain profile created for `notarytool`:
+The script reads the version and build number from `project.yml`, refuses to run
+with uncommitted changes, and archives an exact `git archive` snapshot of `HEAD`,
+embedding that commit as `TweaksSourceRevision`.
 
 ```sh
+# Signed local candidate: archive, export, verify. No notarization, no appcast.
+TEAM_ID="YOUR_TEAM_ID" ./scripts/release-macos.sh            # same as --stage
+
+# Release: also notarize, staple, Gatekeeper-check, Sparkle-sign and write appcast.xml.
 TEAM_ID="YOUR_TEAM_ID" \
 NOTARY_PROFILE="offload-notary" \
-./scripts/release-macos.sh
+RELEASE_NOTES_FILE="/path/to/notes.md" \
+./scripts/release-macos.sh --notarize
+
+# Check that a built app's SUPublicEDKey matches the Keychain's Sparkle key.
+./scripts/release-macos.sh --preflight /path/to/Tweaks.app
 ```
 
 The existing local `offload-notary` profile is shared by this team's macOS apps.
 The former example profile name `Tweaks-notary` is not configured on this Mac.
+`RELEASE_NOTES_FILE` must be a nonempty Markdown file; it becomes the appcast
+item's description.
 
-Or provide an App Store Connect API key directly:
-
-```sh
-TEAM_ID="YOUR_TEAM_ID" \
-NOTARY_KEY_ID="YOUR_KEY_ID" \
-NOTARY_ISSUER_ID="YOUR_ISSUER_ID" \
-NOTARY_PRIVATE_KEY_PATH="/path/to/AuthKey_KEYID.p8" \
-./scripts/release-macos.sh
-```
-
-The script generates a Release archive, exports Developer ID-signed
-`Tweaks.app`, submits a ZIP to Apple's notary service, staples the ticket,
-and writes:
+Each run writes to a new, empty folder (set `OUTPUT_DIR` to choose another; an
+existing nonempty folder is refused):
 
 ```text
-.release/Tweaks-0.1.12-arm64.zip
-.release/Tweaks-0.1.12-arm64.zip.sha256
+.release/<version>-<short commit>/            # --stage
+.release/<version>-<short commit>-notarized/  # --notarize
+  Tweaks-<version>-arm64.zip
+  Tweaks-<version>-arm64.zip.sha256
+  release-manifest.json
+  appcast.xml            # --notarize only
+  release-notes.md       # --notarize only
 ```
 
-## GitHub release
+The script checks the exported app for deep/strict code signing, Developer ID
+authority, team, Hardened Runtime, a secure timestamp and arm64 only. It then
+extracts the ZIP and checks its signature, checksum, bundle IDs, the version and
+build of the app and its Finder Sync extension, the embedded `TweaksMedia.bundle`,
+the macOS 27.0 minimum, and the source revision. With
+`--notarize` it also requires an accepted notarization, staples and validates the
+ticket, runs Gatekeeper (`spctl`), checks the Sparkle key again, and signs and
+verifies the ZIP with `sign_update`.
 
-The release workflow runs when a `v*` tag is pushed. It expects these GitHub
-Actions secrets:
+## Publishing
 
-- `APPLE_TEAM_ID`
-- `DEVELOPER_ID_CERTIFICATE_P12` (base64-encoded certificate and private key)
-- `DEVELOPER_ID_CERTIFICATE_PASSWORD`
-- `KEYCHAIN_PASSWORD`
-- `NOTARY_KEY_ID`
-- `NOTARY_ISSUER_ID`
-- `NOTARY_PRIVATE_KEY` (base64-encoded `.p8` key)
+The script stops at local artifacts ("GitHub publication is a separate step").
+After a `--notarize` run:
 
-After the secrets are configured:
+1. Tag the release commit `v<version>` and push the tag.
+2. Create the GitHub Release for that tag with user-facing notes, attaching the
+   ZIP, its `.sha256` and `appcast.xml`.
+3. Mark it as the latest release so the feed URL serves its `appcast.xml`.
 
-```sh
-git tag v0.1.12
-git push origin v0.1.12
-```
+Do not commit certificates, private keys, provisioning assets, notarization
+credentials or the Sparkle private key. `.release/` and `build/` are ignored.
 
-The workflow verifies that the tag matches `MARKETING_VERSION`, builds and
-notarizes the arm64 app, calculates a SHA-256 checksum, and creates the GitHub
-Release with both files attached.
+## Release records
 
-Do not commit certificates, private keys, provisioning assets, or notarization
-credentials.
-
-Release builds embed `TweaksSourceRevision` in the app's Info.plist. The release
-script uses the current Git commit and appends `-dirty` for tracked local changes.
-Use a clean source commit for the installed release so its provenance is explicit.
-
-## Verified updater release: 0.1.8 (build 11)
+### Verified updater release: 0.1.8 (build 11)
 
 Published October 23, 2026 at [Tweaks 0.1.8](https://github.com/erikrole/Tweaks/releases/tag/v0.1.8). Source commit: `21062a918cbd33cdc8ce52151ce8f34bb2f47fbb`. The app and its owned extensions/helpers require macOS 27.0 in Info.plist and Mach-O. The arm64 ZIP is Developer ID signed with Team `T26T3G8C7Q`, accepted by Apple notarization, stapled, and accepted by Gatekeeper after fresh extraction. ZIP/checksum/provenance digests match GitHub. Host tests: 190 reported, 2 skipped, zero failures. AppUpdater’s live download/verification path also passed for this public release.
 
-## Verified updater release: 0.1.11 (build 15)
+### Verified updater release: 0.1.11 (build 15)
 
 Published November 7, 2026 as [latest stable](https://github.com/erikrole/Tweaks/releases/tag/v0.1.11),
 from clean source `105d1c94bda92e016da80327364d90a58f69de13`. Assets are
@@ -104,11 +112,11 @@ version and Gatekeeper checks. Its downloaded SHA matched the published ZIP.
 The destination was a new private temporary folder; no running app, user
 preferences, swap or relaunch was involved.
 
-## Release: 0.1.12 (build 16)
+### Release: 0.1.12 (build 16)
 
 Published November 29, 2026 as [latest stable](https://github.com/erikrole/Tweaks/releases/tag/v0.1.12),
-built locally with `release-macos.sh` from clean source `f936418b126a845fc5f8cea7de7817af439b2842`. This repository has no
-release workflow, so the "GitHub release" section above does not apply as written.
+built locally with `release-macos.sh` (its pre-Sparkle form) from clean source
+`f936418b126a845fc5f8cea7de7817af439b2842`.
 
 - **Assets:** `Tweaks-0.1.12-arm64.zip` and its `.sha256`.
 - **ZIP SHA-256:** `df730c4721a86b2a51553aa3cc48adec1af42f1613dc34498a8abfa43ae997ab`. It matched after downloading from GitHub.
@@ -116,3 +124,13 @@ release workflow, so the "GitHub release" section above does not apply as writte
 - **Fresh extraction:** passed deep/strict signing, stapler validation and Gatekeeper (`Notarized Developer ID`, Team `T26T3G8C7Q`). The bundle is 0.1.12 build 16, arm64, macOS 27+, with the source revision above.
 - **Tests on the release sources:** Debug and Release suites passed 226 tests (3 opt-in skips), and the package passed 20 tests.
 - **Not run:** a live AppUpdater download and prepare from 0.1.11, and local installation.
+
+
+### Release: 0.1.13 (build 17)
+
+Tagged `v0.1.13` on `c128ad4` and published December 11, 2026 as the first Sparkle
+release. The installed classic 0.1.12 updated and relaunched from Applications,
+and Finder Sync stayed enabled on 0.1.13. An isolated logout-reason quit left the
+previous build installed, and an approved ordinary quit installed the exact
+notarized candidate. Asset digests, notarization IDs and test results for this
+release were not recorded here.

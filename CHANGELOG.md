@@ -1,14 +1,62 @@
 # Changelog
 
-## 0.1.13
-
-- Tweaks shows available updates in Sparkle's update window.
-- Install on quit remains optional. Logout, restart, and shutdown do not start updates.
-
 ## Unreleased
 
+- Copied links: the parameters that stay are kept byte-for-byte (a kept `%2B`
+  used to become `+`). If macOS can't write the cleaned link, the original copy is
+  put back instead of leaving the clipboard empty.
+- `tweaks://awake` links: a link with an unusable time, job or app, or an unknown
+  path, is ignored with a message and leaves the running session alone (it used to
+  start a 12-hour session). A trailing slash is accepted. A bare `tweaks://awake`
+  still starts the 12-hour default. `?app=` takes a bundle identifier.
+- Eject before sleep runs the same checks as manual safe eject. The old per-volume
+  fallback is gone: if drives can't be inspected, nothing is ejected. The
+  after-wake notice lists each drive left connected with its real reason,
+  including a running render engine, and stays silent when no eligible drive was
+  mounted.
+- Green button: a greyed-out green button (fixed-size windows) and a plain click on
+  a full-screen window are left to macOS. Option-click still toggles full screen.
+- Wake volume limit: outputs with hardware-only volume are left alone and reported
+  as such instead of as a failure, and a wake result no longer replaces the
+  device-limit status.
+- A pause that ends on another day shows its date as well as the time. An expired
+  saved pause deadline is removed at launch.
+- Finder Inspect Media: a failed or timed-out read is retried the next time the
+  menu opens, and a result older than 30 seconds is read again while the previous
+  one stays visible. Video alpha comes from what the track declares, not from the
+  codec name; ProRes 4444 XQ has a readable name.
+- The Keep Awake "ending soon" pill names the assigned shortcut, or leaves the hint
+  out when none is assigned or the switch is off.
+- A quit cancelled by an update or an Overcast upload no longer leaves the next
+  Dock quit armed.
+- Choosing more than 20 images, or an unusable Overcast selection, from Settings
+  now shows a message.
+- Settings descriptions now say that disk-image installs open the app and refuse
+  apps that fail Gatekeeper, are older or come from a different developer; that
+  drives and shares stay connected while in use or while a render engine runs;
+  that a running render engine counts as busy for "Stay awake while rendering";
+  and that safe eject lists processes.
+- Removed unused code: the `Choice` type, `JobCondition` title/detail/symbol, an
+  unreferenced Settings action and an unread notification counter.
+
+## 0.1.13 — 2026-12-11
+
+- Updates now come through Sparkle (the `AppUpdaterSparkle` product of
+  `app-updater`), which shows available updates in its own window and never
+  downloads without asking.
+- The **Update automatically** switch and the update status line are gone from
+  General. Install updates on quit remains optional and off by default. Logout,
+  restart, and shutdown do not start updates.
+
+## 0.1.12 — 2026-11-29
+
+Last release using the classic AppUpdater ZIP updater.
+
 - Add a sidebar keyword filter in Settings, live update status/actions and an Install updates on quit option in General, and an Open Login Items button when login-item approval is needed.
-- Pin AppUpdater to `e40e410da1362a5fd4b88f5b479b34af9c530d5b`.
+- Pin AppUpdater to `e40e410da1362a5fd4b88f5b479b34af9c530d5b` (replaced by Sparkle in 0.1.13).
+- Bound Keep Awake link durations so an enormous value can't crash the countdown,
+  stop rewriting links that only had surrounding whitespace, keep folded invite
+  lines intact, and never add `/Volumes` itself as a Finder Sync root.
 - Guard `SCDynamicStore` context lifetimes in Ethernet handoff and VPN reminders with retain/release boxes, bound `diskutil`/`ditto`/`hdiutil`/`spctl` subprocesses with timeouts, group multi-partition external drives before sleep eject, and refresh Quick Image Actions when new files are chosen in Finder.
 - When the screen saver is set to Never, Away stops declaring synthetic user activity so the macOS keyboard backlight can time out.
 - Away leaves keyboard backlighting to macOS. Pending brightness restores from older builds still work.
@@ -35,11 +83,15 @@
 
 See [verification and remaining acceptance checks](docs/overcast-2026-11-07.md).
 
-## 0.1.9 - 2026-10-26
+## 0.1.10 — 2026-11-06
+
+- Pin AppUpdater to its quiet pill update notice.
+
+## 0.1.9 — 2026-10-26
 
 - Install stable updates automatically at launch (Settings > General > Update automatically, on by default). A failed update stops retrying after two tries.
 
-## 0.1.8 - 2026-10-23
+## 0.1.8 — 2026-10-23
 
 - Add signed ZIP self-updates through AppUpdater, preserving save and busy safeguards.
 - Publish a notarized Apple Silicon release requiring macOS 27 or later.
