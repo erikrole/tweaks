@@ -34,8 +34,8 @@ enum SettingsTab: Int, CaseIterable {
 
     var summary: String {
         switch self {
-        case .general: "Startup and keyboard preferences."
-        case .audio: "Volume limits, mute status, and the play key."
+        case .general: "Startup, keyboard, and menu bar preferences."
+        case .audio: "Volume limits and the play key."
         case .files: "Downloads, duplicate review, and Finder tools."
         case .links: "Clean tracking from copied links and manage site exclusions."
         case .sleep: "Keep your Mac awake and manage connected drives."
@@ -48,8 +48,8 @@ enum SettingsTab: Int, CaseIterable {
 
     var tweaks: [Tweak] {
         switch self {
-        case .general: [.capsLockNoDelay]
-        case .audio: [.muteIcon, .blockMusicLaunch, .wakeVolumeLimit, .deviceVolumeLimits]
+        case .general: [.capsLockNoDelay, .muteIcon] + Tweak.menuBarRules
+        case .audio: [.blockMusicLaunch, .wakeVolumeLimit, .deviceVolumeLimits]
         case .files: [.lowercaseExtensions, .calendarInvites, .dmgInstaller, .unzipDownloads, .duplicateDownloads]
         case .links: [.cleanCopiedLinks]
         case .sleep: [.keepAwakeHotKey, .ejectBeforeSleep, .safeEjectHotKey, .awakeWhileRendering]
@@ -65,7 +65,7 @@ enum SettingsTab: Int, CaseIterable {
         if title.lowercased().contains(query) || summary.lowercased().contains(query) { return true }
         if tweaks.contains(where: { $0.title.lowercased().contains(query) || $0.detail.lowercased().contains(query) }) { return true }
         let extraKeywords: [String] = switch self {
-        case .general: ["launch", "login", "update", "version", "quit", "caps lock"]
+        case .general: ["launch", "login", "update", "version", "quit", "caps lock", "menu bar", "status bar", "icon", "mute", "battery", "wifi", "wi-fi", "time machine", "display", "monitor", "refresh", "cutdown"]
         case .audio: ["sound", "speaker", "music", "output", "device", "volume"]
         case .files: ["overcast", "image", "resize", "jpeg", "png", "heic", "copy path", "inspect media", "finder", "zip", "dmg", "fantastical"]
         case .links: ["clipboard", "utm", "tracking", "url", "restore", "exclude"]
@@ -103,6 +103,9 @@ extension SettingsWindowController {
     private func buildGeneral() {
         addSection("Keyboard")
         addToggles([.capsLockNoDelay])
+        addSection("Menu bar")
+        addToggles([.muteIcon] + Tweak.menuBarRules)
+        content?.addArrangedSubview(note("Refresh, Cutdown and Monitor need versions that support these rules. Reopen a hidden app from Spotlight to reach it."))
         addSection("Launch")
         loginSwitch.target = self
         loginSwitch.action = #selector(loginChanged(_:))
@@ -140,7 +143,7 @@ extension SettingsWindowController {
 
     private func buildAudio() {
         addSection("Keyboard and sound")
-        addToggles([.muteIcon, .blockMusicLaunch])
+        addToggles([.blockMusicLaunch])
         addSection("Volume limits")
         addToggles([.wakeVolumeLimit])
         wakeLimitSlider.isContinuous = false

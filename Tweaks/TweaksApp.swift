@@ -134,6 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Restore the display if Away had dimmed it.
     func applicationWillTerminate(_ notification: Notification) {
         guard started else { return }
+        controller.stopMenuBarRules()
         // Keep the saved session so a reinstall, update or restart picks Away back up.
         controller.keepAwake.stop(forget: false)
     }
@@ -215,6 +216,7 @@ final class TweakController {
     private var recordedRuntime: [Tweak: FeatureRuntime] = [:]
 
     private let mute = MuteIndicator()
+    private let menuBarRules = MenuBarRules()
     private let music = MusicLaunchBlocker()
     private let downloads = DownloadsWatcher()
     private let dmg = DMGInstaller()
@@ -317,6 +319,16 @@ final class TweakController {
         settings?.isOn(tweak) == true && !(automationPause.isPaused && Self.pausableTweaks.contains(tweak))
     }
 
+    /// The menu bar rules currently switched on, as one set for `MenuBarRules.apply`.
+    static func enabledMenuBarRules(_ isOn: (Tweak) -> Bool) -> Set<Tweak> {
+        Set(Tweak.menuBarRules.filter(isOn))
+    }
+
+    /// Restores every menu bar item a rule hid; called once at quit.
+    func stopMenuBarRules() {
+        menuBarRules.stop()
+    }
+
     func start() {
         shareSleep.recoverPending()
         ethernetHandoff.recoverPending()
@@ -417,6 +429,10 @@ final class TweakController {
             if !on { volumeLimits.cancelWakeWait() } // Applied in didWake.
         case .muteIcon:
             on ? mute.start() : mute.stop()
+        case .menuBarBattery, .menuBarWiFi, .menuBarRefresh, .menuBarCutdown,
+             .menuBarTimeMachine, .menuBarMonitor, .menuBarDisplays:
+            // MenuBarRules owns every rule and always receives the full enabled set.
+            menuBarRules.apply(Self.enabledMenuBarRules(shouldRun))
         case .lowercaseExtensions, .calendarInvites, .unzipDownloads, .duplicateDownloads:
             downloads.lowercaseExtensions = shouldRun(.lowercaseExtensions)
             downloads.openCalendarInvites = shouldRun(.calendarInvites)

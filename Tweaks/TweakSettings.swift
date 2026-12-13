@@ -27,13 +27,21 @@ enum Tweak: String, CaseIterable, Identifiable, Sendable {
     case deviceVolumeLimits
     case safeEjectHotKey
     case duplicateDownloads
+    case menuBarBattery
+    case menuBarWiFi
+    case menuBarRefresh
+    case menuBarCutdown
+    case menuBarTimeMachine
+    case menuBarMonitor
+    case menuBarDisplays
 
     var id: String { rawValue }
 
     var defaultEnabled: Bool {
         switch self {
         case .windowLayouts, .deviceVolumeLimits, .safeEjectHotKey, .duplicateDownloads, .preferEthernetForVPN,
-             .vpnReconnectReminder: false
+             .vpnReconnectReminder, .menuBarBattery, .menuBarWiFi, .menuBarRefresh, .menuBarCutdown,
+             .menuBarTimeMachine, .menuBarMonitor, .menuBarDisplays: false
         default: true
         }
     }
@@ -64,6 +72,13 @@ enum Tweak: String, CaseIterable, Identifiable, Sendable {
         case .deviceVolumeLimits: "Enforce device limits on switch and volume changes"
         case .safeEjectHotKey: "Safe-eject shortcut"
         case .duplicateDownloads: "Review duplicate downloads"
+        case .menuBarBattery: "Hide the battery percentage when plugged in"
+        case .menuBarWiFi: "Show Wi-Fi only when it’s the active connection"
+        case .menuBarRefresh: "Show Refresh only when updates are available"
+        case .menuBarCutdown: "Show Cutdown only when decisions are pending"
+        case .menuBarTimeMachine: "Show Time Machine only while backing up or after an error"
+        case .menuBarMonitor: "Expand Monitor during heavy CPU or GPU use"
+        case .menuBarDisplays: "Show Displays only when an external display is attached"
         }
     }
 
@@ -92,9 +107,22 @@ enum Tweak: String, CaseIterable, Identifiable, Sendable {
         case .duplicateDownloads: "Compare new downloads with existing files in Downloads. Duplicate copies are kept for review instead of being unzipped or imported. Empty files and links are skipped."
         case .autoConnectShares: "Reconnects the shares below after dock or VPN changes using your keychain. Leave passwords out of the address. Recovers verified stuck connection attempts when no network shares are mounted. VPN sign-in may still be needed."
         case .vpnReconnectReminder: "If you leave the wired network with GlobalProtect turned off, one notification reminds you to reconnect it. Tweaks never connects, disconnects or reroutes the VPN."
+        case .menuBarBattery: "The battery percentage appears in the menu bar while the Mac runs on battery and hides on power."
+        case .menuBarWiFi: "The Wi-Fi icon appears only while Wi-Fi is the active network route, such as when the Mac is undocked."
+        case .menuBarRefresh: "Refresh's menu bar icon appears only while updates are waiting."
+        case .menuBarCutdown: "Cutdown's menu bar icon appears only while decisions are waiting for you."
+        case .menuBarTimeMachine: "The Time Machine icon appears while a backup runs or after one fails."
+        case .menuBarMonitor: "Monitor shows CPU and GPU after 15 seconds at 75% or higher. It returns to the icon after 30 seconds below 50%."
+        case .menuBarDisplays: "The Displays icon appears only while an external display is connected."
         case .preferEthernetForVPN: "Moves a Wi-Fi-bound GlobalProtect connection to usable wired Ethernet, such as a USB or Thunderbolt dock. Wi-Fi briefly reconnects and stays available afterward. VPN sign-in rules still apply."
         }
     }
+
+    /// Opt-in menu bar visibility rules applied together by `MenuBarRules`.
+    static let menuBarRules: [Tweak] = [
+        .menuBarBattery, .menuBarWiFi, .menuBarRefresh, .menuBarCutdown,
+        .menuBarTimeMachine, .menuBarMonitor, .menuBarDisplays,
+    ]
 
     /// Tweaks that need Accessibility permission to read or click other apps' windows.
     var needsAccessibility: Bool {

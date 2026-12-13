@@ -1,7 +1,7 @@
 # Tweaks
 
 Tweaks is a small background app for macOS that does a handful of quality-of-life
-things, chosen from the Supercharge features actually in use on one Mac. It has no
+things, chosen from the Supercharge features actually in use on one Mac. It has no permanent
 menu bar icon; open it again from Finder, Spotlight or Raycast to see its settings,
 where every tweak has its own control.
 
@@ -12,6 +12,22 @@ colors. The window is resizable. ⌘, opens Settings, ⌘W closes it while Tweak
 running, and the explicit Quit command (⌘Q) quits through the normal recovery checks.
 
 **General**
+- **Menu bar** groups eight independent controls. The mute icon still defaults to
+  on. Click it to unmute. The other seven are opt-in.
+  - Keep the battery icon and show its percentage on battery power only. Show
+    Wi-Fi for the active connection and Displays for an external screen.
+    Turning a rule off or quitting restores the previous Control Center value.
+  - Time Machine uses a separate clickable indicator for active backups and
+    detected failures. Keep the permanent system item in Bartender's hidden
+    row. Tweaks checks local session status about every 45 seconds while idle,
+    every 15 seconds while running, and checks for explicit backupd outcomes
+    after a backup and every five minutes. Missing log records can delay or
+    prevent detection. No backups are started or stopped.
+  - Compatible Refresh and Cutdown builds show pending updates and decisions.
+    Reopen the app to access it when hidden. Monitor expands to CPU and GPU
+    after 15 seconds at 75% or above, then shrinks after 30 seconds below 50%.
+    Allow these apps and Tweaks through any menu bar manager. Each companion
+    reads its own switch at launch and when the settings change.
 - **Launch at login** registers Tweaks as a login item. On first use it follows
   whatever macOS already has registered. If macOS needs your approval, Settings says
   so and offers **Open Login Items…**.
@@ -46,7 +62,6 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
   never raise the volume, including quieter individual channels; master and
   channel-only software controls are supported. Devices with their own hardware
   control are identified in settings and left alone.
-- A speaker icon in the menu bar only while sound is muted; click it to unmute.
 - The play/pause key no longer opens Music; opening Music yourself still works.
 
 **Downloads**

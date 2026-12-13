@@ -383,3 +383,58 @@ private final class EjectTestState: @unchecked Sendable {
     func markChanged() { lock.withLock { didChange = true } }
     func recordEject() { lock.withLock { count += 1 } }
 }
+
+@MainActor
+final class MenuBarRuleSettingsTests: XCTestCase {
+    private let rules: [Tweak] = [.menuBarBattery, .menuBarWiFi, .menuBarRefresh, .menuBarCutdown,
+                                  .menuBarTimeMachine, .menuBarMonitor, .menuBarDisplays]
+
+    func testRulesAreOptInWithStableKeys() {
+        XCTAssertEqual(Tweak.menuBarRules, rules)
+        XCTAssertEqual(rules.map(\.rawValue), ["menuBarBattery", "menuBarWiFi", "menuBarRefresh", "menuBarCutdown",
+                                               "menuBarTimeMachine", "menuBarMonitor", "menuBarDisplays"])
+        XCTAssertTrue(rules.allSatisfy { !$0.defaultEnabled })
+        XCTAssertTrue(rules.allSatisfy { !$0.needsAccessibility })
+        XCTAssertTrue(Tweak.muteIcon.defaultEnabled, "the existing mute icon keeps its default")
+        let defaults = UserDefaults(suiteName: "MenuBarRules-\(UUID().uuidString)")!
+        let settings = TweakSettings(defaults: defaults)
+        XCTAssertTrue(rules.allSatisfy { !settings.isOn($0) })
+        XCTAssertTrue(rules.allSatisfy { defaults.object(forKey: $0.rawValue) == nil }, "reading defaults writes nothing")
+    }
+
+    func testRuleSwitchesPersistUnderTheirRawKeys() {
+        let defaults = UserDefaults(suiteName: "MenuBarRules-\(UUID().uuidString)")!
+        let settings = TweakSettings(defaults: defaults)
+        var changed: [Tweak] = []
+        settings.onChange = { changed.append($0) }
+        settings.set(.menuBarWiFi, on: true)
+        settings.set(.menuBarDisplays, on: true)
+        settings.set(.menuBarWiFi, on: true)
+        XCTAssertEqual(changed, [.menuBarWiFi, .menuBarDisplays])
+        XCTAssertEqual(defaults.object(forKey: "menuBarWiFi") as? Bool, true)
+        let reloaded = TweakSettings(defaults: defaults)
+        XCTAssertEqual(Set(rules.filter(reloaded.isOn)), [.menuBarWiFi, .menuBarDisplays])
+        settings.set(.menuBarWiFi, on: false)
+        XCTAssertEqual(defaults.object(forKey: "menuBarWiFi") as? Bool, false)
+        XCTAssertFalse(TweakSettings(defaults: defaults).isOn(.menuBarWiFi))
+    }
+
+    func testControllerSendsOnlyEnabledRulesAsOneSet() {
+        let on: Set<Tweak> = [.menuBarBattery, .menuBarMonitor, .muteIcon, .dmgInstaller]
+        XCTAssertEqual(TweakController.enabledMenuBarRules { on.contains($0) }, [.menuBarBattery, .menuBarMonitor])
+        XCTAssertEqual(TweakController.enabledMenuBarRules { _ in false }, [])
+        XCTAssertEqual(TweakController.enabledMenuBarRules { _ in true }, Set(rules))
+    }
+
+    func testRulesAreGroupedWithTheMuteIconInGeneral() {
+        let general = SettingsTab.general.tweaks
+        XCTAssertTrue(([.muteIcon] + rules).allSatisfy(general.contains))
+        for tab in SettingsTab.allCases where tab != .general {
+            XCTAssertTrue(tab.tweaks.allSatisfy { $0 != .muteIcon && !rules.contains($0) }, "\(tab) duplicates a menu bar toggle")
+        }
+        XCTAssertEqual(Set(SettingsTab.allCases.flatMap(\.tweaks)), Set(Tweak.allCases), "every tweak has a pane")
+        XCTAssertTrue(SettingsTab.general.matches("menu bar"))
+        XCTAssertTrue(SettingsTab.general.matches("time machine"))
+        XCTAssertTrue(SettingsTab.general.matches("mute"))
+    }
+}

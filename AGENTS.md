@@ -54,6 +54,11 @@ access to their normal caches/test services; a sandbox denial is not a test resu
   eject must retain the downloaded image. Use disposable bundles for these tests.
 - New automatic features are opt-in (`Tweak.defaultEnabled`); new global shortcuts
   default to unassigned. Do not enable them in a user's preferences while testing.
+- The seven opt-in menu bar rules live with mute in General. Keep the
+  com.erole.Tweaks keys and menuBarRulesChanged notification compatible with
+  Monitor, Cutdown and Refresh. Test Control Center writes with an injected
+  store and use fixtures for backup outcomes. Recheck module values on each
+  macOS major version. Never toggle physical interfaces for a UI test.
 - Window layout AX calls run on a dedicated serial queue, with bounded messaging
   timeouts and cancellation. Match the exact display arrangement and a unique
   app/window fingerprint; persist no raw window titles or document paths.

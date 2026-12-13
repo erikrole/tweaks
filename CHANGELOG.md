@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- General now groups eight menu bar switches, including the existing mute
+  indicator. Battery percentage, Wi-Fi, external displays and Time Machine
+  respond to Mac state. Matching builds of Monitor, Refresh and Cutdown
+  respond to workload, updates and pending decisions.
+
 The remaining findings from the independent review of 0.1.14:
 
 - **Remind me to reconnect GlobalProtect** is now off unless you turned it on. If

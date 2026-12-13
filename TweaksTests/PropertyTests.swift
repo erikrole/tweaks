@@ -457,7 +457,8 @@ final class SmallInvariantPropertyTests: XCTestCase {
     /// Automatic features added after the first release are opt-in (AGENTS.md); listed
     /// explicitly so a changed default cannot pass by changing its own oracle.
     private let optIn: Set<Tweak> = [.windowLayouts, .deviceVolumeLimits, .safeEjectHotKey, .duplicateDownloads, .preferEthernetForVPN,
-                                     .vpnReconnectReminder]
+                                     .vpnReconnectReminder, .menuBarBattery, .menuBarWiFi, .menuBarRefresh, .menuBarCutdown,
+                                     .menuBarTimeMachine, .menuBarMonitor, .menuBarDisplays]
 
     func testDefaultEnablementFollowsStoredValuesThenTheTweakDefault() {
         Property.check("settings.defaults", runs: 100) { rng in
