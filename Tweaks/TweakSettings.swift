@@ -27,6 +27,7 @@ enum Tweak: String, CaseIterable, Identifiable, Sendable {
     case deviceVolumeLimits
     case safeEjectHotKey
     case duplicateDownloads
+    case copyScreenshots
     case menuBarBattery
     case menuBarWiFi
     case menuBarRefresh
@@ -39,7 +40,7 @@ enum Tweak: String, CaseIterable, Identifiable, Sendable {
 
     var defaultEnabled: Bool {
         switch self {
-        case .windowLayouts, .deviceVolumeLimits, .safeEjectHotKey, .duplicateDownloads, .preferEthernetForVPN,
+        case .windowLayouts, .deviceVolumeLimits, .safeEjectHotKey, .duplicateDownloads, .copyScreenshots, .preferEthernetForVPN,
              .vpnReconnectReminder, .menuBarBattery, .menuBarWiFi, .menuBarRefresh, .menuBarCutdown,
              .menuBarTimeMachine, .menuBarMonitor, .menuBarDisplays: false
         default: true
@@ -72,6 +73,7 @@ enum Tweak: String, CaseIterable, Identifiable, Sendable {
         case .deviceVolumeLimits: "Enforce device limits on switch and volume changes"
         case .safeEjectHotKey: "Safe-eject shortcut"
         case .duplicateDownloads: "Review duplicate downloads"
+        case .copyScreenshots: "Copy new screenshots"
         case .menuBarBattery: "Hide the battery percentage when plugged in"
         case .menuBarWiFi: "Show Wi-Fi only when it’s the active connection"
         case .menuBarRefresh: "Show Refresh only when updates are available"
@@ -105,6 +107,7 @@ enum Tweak: String, CaseIterable, Identifiable, Sendable {
         case .deviceVolumeLimits: "Apply your chosen limits when changing output devices or raising the volume. Devices with hardware-only volume controls are left alone."
         case .safeEjectHotKey: "Set a shortcut to eject idle external drives. Drives in use stay connected, and the processes using them are listed below."
         case .duplicateDownloads: "Compare new downloads with existing files in Downloads. Duplicate copies are kept for review instead of being unzipped or imported. Empty files and links are skipped."
+        case .copyScreenshots: "Each screenshot you save is also copied, ready to paste. A thumbnail stays in the corner for a minute: drag it into another app, or click it to open in Preview. Apple’s floating thumbnail is off while this runs, for screen recordings too."
         case .autoConnectShares: "Reconnects the shares below after dock or VPN changes using your keychain. Leave passwords out of the address. Recovers verified stuck connection attempts when no network shares are mounted. VPN sign-in may still be needed."
         case .vpnReconnectReminder: "If you leave the wired network with GlobalProtect turned off, one notification reminds you to reconnect it. Tweaks never connects, disconnects or reroutes the VPN."
         case .menuBarBattery: "The battery percentage appears in the menu bar while the Mac runs on battery and hides on power."

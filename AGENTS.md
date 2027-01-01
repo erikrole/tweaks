@@ -139,6 +139,10 @@ access to their normal caches/test services; a sandbox denial is not a test resu
   or stopped batches require review/reselection, never automatic retries. Quit
   and updates wait for active uploads; Stop Upload permits recovery. Offline
   fixtures establish chooser/byte delivery, not live Overcast or iPhone sync.
+- Screenshot copying is opt-in and only handles new files carrying macOS's capture mark.
+  Apple's `show-thumbnail` delays the file, so it is journaled and turned off only once
+  the watcher is ready, then restored on stop, quit or a failed watch. Tests inject the
+  folder, pasteboard and preference; never write the general clipboard.
 - Safe eject resolves APFS containers to physical disks before grouping all mounted
   siblings. Unknown/multi-store mappings fail closed. Revalidate identities and
   render activity after querying open files; never use force. Tests inject the

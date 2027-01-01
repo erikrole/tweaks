@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Copy new screenshots** (off by default, in Files & Finder) saves and copies each
+  screenshot at once and shows a thumbnail to drag or open in Preview. It replaces
+  Apple's floating thumbnail while it runs.
+
 - General now groups eight menu bar switches, including the existing mute
   indicator. Battery percentage, Wi-Fi, external displays and Time Machine
   respond to Mac state. Matching builds of Monitor, Refresh and Cutdown

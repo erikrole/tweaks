@@ -135,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         guard started else { return }
         controller.stopMenuBarRules()
+        controller.stopScreenshots()
         // Keep the saved session so a reinstall, update or restart picks Away back up.
         controller.keepAwake.stop(forget: false)
     }
@@ -220,6 +221,7 @@ final class TweakController {
     private let music = MusicLaunchBlocker()
     private let downloads = DownloadsWatcher()
     private let dmg = DMGInstaller()
+    private let screenshots = ScreenshotCopier()
     private let shortcutBanners = ShortcutBannerDismisser()
     private let greenButton = GreenButtonFill()
     private let ejector = SleepEjector()
@@ -285,6 +287,8 @@ final class TweakController {
         linkCleaner.onAction = { [weak self] in self?.recentActions.record($0) }
         volumeLimits.onAction = { [weak self] in self?.recentActions.record($0) }
         downloads.onAction = { [weak self] in self?.recentActions.record($0) }
+        screenshots.onStatus = { [weak self] in self?.updateRuntime(.copyScreenshots, status: $0) }
+        screenshots.onAction = { [weak self] in self?.recentActions.record($0) }
         dmg.onAction = { [weak self] in self?.recentActions.record($0) }
         Notifier.onFailure = { [weak self] in self?.recentActions.record($0) }
         duplicates.onAction = { [weak self] in self?.recentActions.record($0) }
@@ -327,6 +331,11 @@ final class TweakController {
     /// Restores every menu bar item a rule hid; called once at quit.
     func stopMenuBarRules() {
         menuBarRules.stop()
+    }
+
+    /// Gives Apple's floating thumbnail back; called once at quit.
+    func stopScreenshots() {
+        screenshots.stop()
     }
 
     func start() {
@@ -446,6 +455,8 @@ final class TweakController {
             let needed = downloads.lowercaseExtensions || downloads.openCalendarInvites || downloads.unzipArchives || downloads.detectDuplicates
             if needed, !downloads.isRunning { downloads.start() }
             if !needed { downloads.stop() }
+        case .copyScreenshots:
+            on ? screenshots.start() : screenshots.stop()
         case .dmgInstaller:
             on ? dmg.start() : dmg.stop()
         case .windowLayouts:

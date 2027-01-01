@@ -83,6 +83,17 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
   hard links, and files with resource forks are excluded; review entries last for
   the current app session.
 
+**Screenshots**
+- Optional **Copy new screenshots** (Files & Finder) copies each screenshot as it is
+  saved, so the file and the clipboard are both ready. It follows the save location
+  chosen in the ⇧⌘5 options and works with the normal macOS shortcuts.
+- A thumbnail stays at the bottom right for a minute. Drag it into another app, or
+  click it to open the file in Preview. A full-screen capture of several displays
+  saves every display and copies the main one.
+- macOS doesn't save the file until its own floating thumbnail closes, so that
+  thumbnail is turned off while this runs, for screen recordings too. It comes back
+  when you turn this off or quit Tweaks.
+
 **More downloads and clipboard**
 - New `.zip` downloads are extracted next to the archive (one item comes out as is,
   several go in a folder named after the zip), then the zip goes to the Trash.

@@ -36,7 +36,7 @@ enum SettingsTab: Int, CaseIterable {
         switch self {
         case .general: "Startup, keyboard, and menu bar preferences."
         case .audio: "Volume limits and the play key."
-        case .files: "Downloads, duplicate review, and Finder tools."
+        case .files: "Downloads, screenshots, and Finder tools."
         case .links: "Clean tracking from copied links and manage site exclusions."
         case .sleep: "Keep your Mac awake and manage connected drives."
         case .windows: "Window behavior, layouts, and notifications."
@@ -50,7 +50,7 @@ enum SettingsTab: Int, CaseIterable {
         switch self {
         case .general: [.capsLockNoDelay, .muteIcon] + Tweak.menuBarRules
         case .audio: [.blockMusicLaunch, .wakeVolumeLimit, .deviceVolumeLimits]
-        case .files: [.lowercaseExtensions, .calendarInvites, .dmgInstaller, .unzipDownloads, .duplicateDownloads]
+        case .files: [.lowercaseExtensions, .calendarInvites, .dmgInstaller, .unzipDownloads, .duplicateDownloads, .copyScreenshots]
         case .links: [.cleanCopiedLinks]
         case .sleep: [.keepAwakeHotKey, .ejectBeforeSleep, .safeEjectHotKey, .awakeWhileRendering]
         case .windows: [.clearNotificationsHotKey, .dismissShortcutNotifications, .greenButtonFills, .windowLayouts, .quitOnLastWindow]
@@ -67,7 +67,7 @@ enum SettingsTab: Int, CaseIterable {
         let extraKeywords: [String] = switch self {
         case .general: ["launch", "login", "update", "version", "quit", "caps lock", "menu bar", "status bar", "icon", "mute", "battery", "wifi", "wi-fi", "time machine", "display", "monitor", "refresh", "cutdown"]
         case .audio: ["sound", "speaker", "music", "output", "device", "volume"]
-        case .files: ["overcast", "image", "resize", "jpeg", "png", "heic", "copy path", "inspect media", "finder", "zip", "dmg", "fantastical"]
+        case .files: ["screen shot", "screen capture", "clipboard", "thumbnail", "overcast", "image", "resize", "jpeg", "png", "heic", "copy path", "inspect media", "finder", "zip", "dmg", "fantastical"]
         case .links: ["clipboard", "utm", "tracking", "url", "restore", "exclude"]
         case .sleep: ["away", "dim", "caffeinate", "eject", "external", "drive", "render", "after effects", "premiere", "media encoder"]
         case .windows: ["notification", "green button", "zoom", "full screen", "layout", "monitor", "display", "preview", "textedit"]
@@ -178,6 +178,9 @@ extension SettingsWindowController {
         addSection("Downloads")
         addToggles([.lowercaseExtensions, .calendarInvites, .dmgInstaller, .unzipDownloads, .duplicateDownloads])
         boxed(duplicateBox)
+
+        addSection("Screenshots")
+        addToggles([.copyScreenshots])
 
         addSection("Finder")
         content?.addArrangedSubview(button("Quick Image Actions…", #selector(chooseImages)))
