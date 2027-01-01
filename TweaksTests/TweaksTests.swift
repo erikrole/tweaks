@@ -658,7 +658,7 @@ final class HardeningTests: XCTestCase {
 
     func testShareMatchedByNameAcrossAddresses() {
         let wanted = [URL(string: "smb://nas.example.edu/users")!]
-        XCTAssertTrue(ShareAutoConnect.sharesToMount(wanted: wanted, mounted: [URL(string: "smb://10.1.2.3/users")!]).isEmpty)
+        XCTAssertEqual(ShareAutoConnect.sharesToMount(wanted: wanted, mounted: [URL(string: "smb://10.1.2.3/users")!]), wanted)
         XCTAssertTrue(ShareAutoConnect.sharesToMount(wanted: wanted, mounted: [URL(string: "smb://NAS/users")!]).isEmpty)
         XCTAssertTrue(ShareAutoConnect.sharesToMount(wanted: wanted, mounted: [URL(string: "smb://nas.local./Users")!]).isEmpty)
         XCTAssertTrue(ShareAutoConnect.sharesToMount(wanted: [URL(string: "smb://nas.example.edu/users/me/work")!],

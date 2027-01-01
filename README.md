@@ -1,9 +1,10 @@
 # Tweaks
 
-Tweaks is a small background app for macOS that does a handful of quality-of-life
-things, chosen from the Supercharge features actually in use on one Mac. It has no permanent
-menu bar icon; open it again from Finder, Spotlight or Raycast to see its settings,
-where every tweak has its own control.
+Tweaks is a background app for Apple silicon Macs running macOS 27 or later.
+On a new Mac, open Tweaks and choose the features you want. Automatic actions,
+global shortcuts and Keep Awake links start off. Add individual shares in Network.
+Existing installations keep their settings, including support for Keep Awake links.
+Open Tweaks from Spotlight or Finder to return to Settings.
 
 Settings uses a native macOS sidebar with a keyword filter and General, Audio, Files &
 Finder, Copied Links, Keep Awake, Windows, Network, Shortcuts and Activity pages.
@@ -12,8 +13,8 @@ colors. The window is resizable. ⌘, opens Settings, ⌘W closes it while Tweak
 running, and the explicit Quit command (⌘Q) quits through the normal recovery checks.
 
 **General**
-- **Menu bar** groups eight independent controls. The mute icon still defaults to
-  on. Click it to unmute. The other seven are opt-in.
+- **Menu bar** groups eight independent controls. Enable the mute icon
+  to unmute with a click.
   - Keep the battery icon and show its percentage on battery power only. Show
     Wi-Fi for the active connection and Displays for an external screen.
     Turning a rule off or quitting restores the previous Control Center value.
@@ -141,15 +142,14 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
 - **Remind me to reconnect GlobalProtect** (off unless you turn it on): if you leave the wired
   network with GlobalProtect turned off, one notification reminds you to reconnect
   it. Tweaks never connects, disconnects or reroutes the VPN.
-- Network shares are unmounted as the Mac sleeps and remounted after wake once the
+- When enabled, all eligible network shares are unmounted as the Mac sleeps and remounted after wake once the
   server answers. A share with an open file, and every share while a render engine
   is running, stays connected. Unresolved restores persist across further sleeps
   and app restarts; network changes trigger retries, with a one-minute retry after
   the initial attempts.
 - **Keep work shares connected** retries after dock, VPN route/DNS and wake changes.
   A share counts as connected when it is mounted from the same server under any of
-  its usual names (short, full, `.local`, or a numeric address); a share of the same
-  name on another server does not count. Addresses must not contain a password.
+  its usual names (short, full or `.local`). Numeric addresses only match the same address. Addresses must not contain a password.
   While the VPN settles, short retries only re-check whether the server is
   reachable; after a failed or timed-out mount, that share isn't tried again for
   five minutes. Mount requests
@@ -178,7 +178,7 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
     Away leaves the macOS keyboard inactivity timer free to run.
   - **Screen stays on** (O): no dimming, no sleep, for renders or anything you
     want to watch.
-- Tap Hyper+/ (⌃⌥⇧⌘/) for Screen stays on; hold it for Away. A tap stops the
+- If assigned, tap Hyper+/ (⌃⌥⇧⌘/) for Screen stays on; hold it for Away. A tap stops the
   running session, except in the last five minutes of a timed session, where it
   adds an hour. Holding during Screen stays on switches to Away and keeps the
   session's end (a time or an app), as Dim now does; holding during Away stops it.
@@ -186,9 +186,10 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
   panel: two mode cards, ⌥-click Away (or Z) to dim now, Stop (S). Arrow keys move
   between the two cards, Return starts the selected one, Esc closes. Shortcuts are
   changeable in the Tweaks window.
-- The **Keep Awake shortcuts** switch controls the shortcuts only. Links, the panel
-  and **Start Session** in Settings work with it off, and turning it off leaves a
-  running session alone; stop it from the panel, Settings or `tweaks://awake/stop`.
+- **Allow Keep Awake links** lets other apps and scripts control sessions,
+  including Away mode, which can keep the Mac unlocked. Enable it only if needed.
+  It works independently of **Keep Awake shortcuts**. Turning either off leaves
+  active sessions running. Use the panel or Settings to stop them.
 - Renders keep the Mac awake on their own with the "Awake while rendering" tweak.
 - A pill appears when a session starts or stops. The ending-soon pill names your
   Keep Awake shortcut, and leaves the hint out when none is assigned or Keep Awake
@@ -231,7 +232,7 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
   available in Tweaks settings without the Finder extension.
 
 **Windows and notifications** (need Accessibility permission)
-- Hyper+N (⌃⌥⇧⌘N) closes every notification on screen.
+- If assigned, Hyper+N (⌃⌥⇧⌘N) closes every notification on screen.
 - "Shortcut is running" banners from Shortcuts close themselves.
 - The green window button fills the screen without macOS full screen; click it again
   to restore the window. Hold ⌥ for normal full screen. A greyed-out green button
@@ -244,9 +245,9 @@ running, and the explicit Quit command (⌘Q) quits through the normal recovery 
   or ambiguous windows are left alone. Window identity is stored as a fingerprint.
 
 **Shortcuts**
-- Keep Awake (Hyper+/) and Clear all notifications (Hyper+N) come assigned. The
-  Keep Awake panel, Dim now, save/restore layout, eject, clean link and pause
-  shortcuts start unassigned. Assigning keys that another action uses moves them.
+- Choose shortcuts in Settings. Earlier versions assigned Hyper+/ to Keep Awake
+  and Hyper+N to Clear all notifications. Existing bindings and cleared keys are
+  preserved. Assigning keys that another action uses moves them.
 - A shortcut does nothing while its feature's switch is off. Clean Link Now and the
   pause toggle are the exceptions; they always work.
 

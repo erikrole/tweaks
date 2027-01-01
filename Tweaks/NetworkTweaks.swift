@@ -70,6 +70,7 @@ enum NetworkShares {
         return switch url.scheme?.lowercased() {
         case "afp": 548
         case "nfs": 2049
+        case "http": 80
         case "https": 443
         default: 445
         }
@@ -488,9 +489,8 @@ final class ShareAutoConnect {
         }
     }
 
-    /// Shares that are wanted but not mounted. A share counts as mounted when the same
-    /// share is mounted from the same server under another of its addresses, so
-    /// connecting by IP or a short name doesn't lead to a second copy at /Volumes/users-1.
+    /// A short or Bonjour name can identify the same host. Numeric addresses
+    /// require an exact match unless macOS itself confirms a mount.
     nonisolated static func sharesToMount(wanted: [URL], mounted: [URL]) -> [URL] {
         wanted.filter { want in !mounted.contains { ShareAddress.isSameShare(want, $0) } }
     }
@@ -521,23 +521,40 @@ enum ShareAddress {
         return parts.string ?? text
     }
 
-    /// The same export on the same server. An SMB or AFP mount names only the share,
-    /// so a wanted subfolder matches it; an NFS export is its whole, case-sensitive path.
+    /// The same export on the same server.
     static func isSameShare(_ a: URL, _ b: URL) -> Bool {
-        let first = sharePath(a), second = sharePath(b)
-        return !first.isEmpty && first == second && isSameServer(a.host() ?? "", b.host() ?? "")
+        isSameExport(a, b) && isSameServer(a.host() ?? "", b.host() ?? "")
     }
 
+    /// A system-confirmed alias can change the host name, but not the service or export.
+    static func isSameExport(_ a: URL, _ b: URL) -> Bool {
+        func service(_ url: URL) -> String? {
+            let scheme = url.scheme?.lowercased()
+            return scheme == "cifs" ? "smb" : scheme
+        }
+        // Existing WebDAV mounts can use HTTP even though new entries require HTTPS.
+        guard let scheme = service(a), schemes.contains(scheme) || scheme == "http", scheme == service(b),
+              NetworkShares.reachabilityPort(for: a) == NetworkShares.reachabilityPort(for: b) else { return false }
+        let first = sharePath(a), second = sharePath(b)
+        return !first.isEmpty && first == second
+    }
+
+    /// SMB and AFP mount the top-level share. NFS and WebDAV can export distinct subpaths.
     static func sharePath(_ url: URL) -> String {
+        let scheme = url.scheme?.lowercased()
+        if scheme == "https" || scheme == "http" {
+            // An interior empty component can identify a different WebDAV resource.
+            let path = url.path(percentEncoded: true)
+            if path.isEmpty || path == "/" { return "/" }
+            return path.hasSuffix("/") ? String(path.dropLast()) : path
+        }
         let parts = url.path().split(separator: "/").map(String.init)
-        if url.scheme?.lowercased() == "nfs" { return parts.joined(separator: "/") }
+        if scheme == "nfs" { return parts.joined(separator: "/") }
         return parts.first?.lowercased() ?? ""
     }
 
-    /// Two names for one server: the same name, a short name and its full name, a
-    /// `.local` name, or a numeric address beside a name (which can't be told apart
-    /// without a lookup). Two different full names, or two different numeric
-    /// addresses, are different servers.
+    /// Accept short names and Bonjour aliases. A matching share name alone
+    /// cannot establish that a numeric address belongs to a named server.
     static func isSameServer(_ a: String, _ b: String) -> Bool {
         func tidy(_ host: String) -> String {
             var host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
@@ -550,7 +567,7 @@ enum ShareAddress {
         let a = tidy(a), b = tidy(b)
         guard !a.isEmpty, !b.isEmpty else { return false }
         if a == b { return true }
-        if isNumeric(a) || isNumeric(b) { return isNumeric(a) != isNumeric(b) }
+        if isNumeric(a) || isNumeric(b) { return false }
         let first = a.split(separator: "."), second = b.split(separator: ".")
         guard first.first == second.first else { return false }
         return first.count == 1 || second.count == 1 || a.hasSuffix(".local") || b.hasSuffix(".local")

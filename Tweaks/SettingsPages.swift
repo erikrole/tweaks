@@ -52,7 +52,7 @@ enum SettingsTab: Int, CaseIterable {
         case .audio: [.blockMusicLaunch, .wakeVolumeLimit, .deviceVolumeLimits]
         case .files: [.lowercaseExtensions, .calendarInvites, .dmgInstaller, .unzipDownloads, .duplicateDownloads]
         case .links: [.cleanCopiedLinks]
-        case .sleep: [.keepAwakeHotKey, .ejectBeforeSleep, .safeEjectHotKey, .awakeWhileRendering]
+        case .sleep: [.keepAwakeHotKey, .keepAwakeLinks, .ejectBeforeSleep, .safeEjectHotKey, .awakeWhileRendering]
         case .windows: [.clearNotificationsHotKey, .dismissShortcutNotifications, .greenButtonFills, .windowLayouts, .quitOnLastWindow]
         case .network: [.preferEthernetForVPN, .vpnReconnectReminder, .unmountSharesBeforeSleep, .autoConnectShares]
         case .shortcuts, .activity: []
@@ -101,6 +101,8 @@ extension SettingsWindowController {
     }
 
     private func buildGeneral() {
+        addSection("Getting started")
+        content?.addArrangedSubview(note("Choose a category and turn on the actions you want. Closing this window keeps Tweaks running. Open Tweaks from Spotlight to return here."))
         addSection("Keyboard")
         addToggles([.capsLockNoDelay])
         addSection("Menu bar")
@@ -239,7 +241,7 @@ extension SettingsWindowController {
 
     private func buildSleep() {
         addSection("Keep Awake")
-        addToggles([.keepAwakeHotKey])
+        addToggles([.keepAwakeHotKey, .keepAwakeLinks])
         buildAwakeControls()
         sessionLabel.font = .systemFont(ofSize: 12)
         sessionLabel.textColor = .secondaryLabelColor

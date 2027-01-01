@@ -208,3 +208,141 @@ final class VPNReminderStateTests: XCTestCase {
         XCTAssertFalse(state.update(wired: false, vpnUp: false))
     }
 }
+
+/// Every system call is replaced: no network subscription, notification or GlobalProtect lookup.
+@MainActor
+final class VPNReminderStartTests: XCTestCase {
+    @MainActor
+    private final class FakeSystem {
+        var failure: VPNReminderFailure?
+        var network: (wired: Bool, vpnUp: Bool)? = (false, false)
+        var owners: [ShareConnectivityContext] = []
+        var liveStores = 0
+        var permissionRequests = 0, reminders = 0
+        var scheduled: [(delay: TimeInterval, work: DispatchWorkItem)] = []
+
+        var system: VPNReminderSystem {
+            VPNReminderSystem(
+                installed: { self.failure != .notInstalled },
+                createStore: { owner in
+                    self.owners.append(owner)
+                    guard self.failure != .session else { return nil }
+                    var watching = false
+                    return VPNReminderSystem.Store(watchKeys: { self.failure != .notificationKeys }, setQueue: { queue in
+                        if queue != nil, self.failure == .queue { return false }
+                        if watching != (queue != nil) {
+                            watching = queue != nil
+                            self.liveStores += watching ? 1 : -1
+                        }
+                        return true
+                    }, snapshot: { self.network })
+                },
+                requestPermission: { self.permissionRequests += 1 },
+                remind: { self.reminders += 1 },
+                schedule: { self.scheduled.append(($0, $1)) })
+        }
+        /// Runs the newest scheduled item; a cancelled item does nothing, as on a real queue.
+        func runLast() { scheduled.last?.work.perform() }
+    }
+
+    func testAFailedStartIsNeverShownAsReady() throws {
+        for failure in VPNReminderFailure.allCases {
+            let domain = "VPNReminderStart-\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+            defer { defaults.removePersistentDomain(forName: domain) }
+            defaults.set(true, forKey: Tweak.vpnReconnectReminder.rawValue)
+            let settings = TweakSettings(defaults: defaults, mountedShares: { [] })
+            let fake = FakeSystem()
+            fake.failure = failure
+            let controller = TweakController(defaults: defaults, vpnReminder: VPNReminder(system: fake.system))
+            controller.settings = settings
+
+            controller.apply(.vpnReconnectReminder)
+            XCTAssertEqual(controller.featureStatus(for: .vpnReconnectReminder), failure.status, "\(failure)")
+            XCTAssertEqual(controller.featureStatus(for: .vpnReconnectReminder).phase, .blocked, "\(failure)")
+            XCTAssertEqual(fake.permissionRequests, 0, "\(failure)")
+            XCTAssertEqual(fake.liveStores, 0, "\(failure)")
+
+            fake.failure = nil
+            fake.runLast()
+            XCTAssertEqual(controller.featureStatus(for: .vpnReconnectReminder), VPNReminder.ready, "\(failure)")
+            XCTAssertEqual(fake.liveStores, 1, "\(failure)")
+            controller.vpnReminder.stop()
+        }
+    }
+
+    func testAnUnreadableNetworkDoesNotTriggerAnUndockReminder() throws {
+        let fake = FakeSystem()
+        fake.network = (wired: true, vpnUp: false)
+        let reminder = VPNReminder(system: fake.system)
+        var status: FeatureRuntime?
+        reminder.onStatus = { status = $0 }
+        reminder.start()
+        defer { reminder.stop() }
+        fake.network = nil
+        try XCTUnwrap(fake.owners.first).changed()
+        fake.runLast()
+        XCTAssertEqual(fake.reminders, 0)
+        XCTAssertEqual(status?.phase, .waiting)
+        fake.network = (wired: false, vpnUp: false)
+        fake.runLast()
+        XCTAssertEqual(status?.phase, .ready)
+        XCTAssertEqual(fake.reminders, 1)
+    }
+
+    func testRepeatedFailureKeepsRetryingAndStopCancelsIt() {
+        let fake = FakeSystem()
+        fake.failure = .notificationKeys
+        let reminder = VPNReminder(system: fake.system)
+        reminder.start()
+        fake.runLast()
+        XCTAssertEqual(fake.scheduled.map(\.delay), [60, 60])
+        reminder.stop()
+        fake.failure = nil
+        fake.runLast()
+        XCTAssertEqual(fake.liveStores, 0, "a retry after stop must not start watching")
+        XCTAssertEqual(fake.scheduled.count, 2)
+    }
+
+    func testStartingAgainReplacesThePendingRetry() {
+        let fake = FakeSystem()
+        fake.failure = .queue
+        let reminder = VPNReminder(system: fake.system)
+        reminder.start()
+        fake.failure = nil
+        reminder.start()
+        XCTAssertEqual(fake.liveStores, 1)
+        fake.runLast()
+        reminder.start()
+        XCTAssertEqual(fake.owners.count, 2, "neither the old retry nor another start makes a second watcher")
+        XCTAssertEqual(fake.permissionRequests, 1)
+        reminder.stop()
+        XCTAssertEqual(fake.liveStores, 0)
+    }
+
+    func testChangesFromAFailedOrStoppedSessionAreIgnored() throws {
+        let fake = FakeSystem()
+        fake.failure = .queue
+        let reminder = VPNReminder(system: fake.system)
+        reminder.start()
+        fake.failure = nil
+        fake.network = (wired: true, vpnUp: false)
+        fake.runLast()
+        let scheduled = fake.scheduled.count
+        XCTAssertEqual(fake.owners.count, 2)
+        let failed = try XCTUnwrap(fake.owners.first)
+        let active = try XCTUnwrap(fake.owners.last)
+        failed.changed()
+        XCTAssertEqual(fake.scheduled.count, scheduled, "the failed session's callback is stale")
+
+        fake.network = (wired: false, vpnUp: false)
+        active.changed()
+        XCTAssertEqual(fake.scheduled.last?.delay, 8)
+        fake.runLast()
+        XCTAssertEqual(fake.reminders, 1)
+
+        reminder.stop()
+        active.changed()
+        XCTAssertEqual(fake.scheduled.count, scheduled + 1)
+    }
+}

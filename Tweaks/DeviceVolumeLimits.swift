@@ -108,7 +108,14 @@ struct ChannelVolumeLimitEnforcer {
 /// The Core Audio calls the limits make. Tests inject one, so no real device's
 /// volume, mute state or listeners change.
 struct AudioLimitBackend {
-    typealias Listen = (AudioObjectID, AudioObjectPropertyAddress, DispatchQueue, @escaping AudioObjectPropertyListenerBlock) -> OSStatus
+    // Core Audio matches removals by block identity. Keep the Objective-C block
+    // through both calls. A Swift closure gets bridged to a new block each time.
+    typealias Listener = @convention(block) @Sendable (UInt32, UnsafePointer<AudioObjectPropertyAddress>) -> Void
+    private typealias ListenerCall = @convention(c) (AudioObjectID, UnsafePointer<AudioObjectPropertyAddress>,
+                                                    DispatchQueue?, @escaping Listener) -> OSStatus
+    private static let addBlock: ListenerCall = AudioObjectAddPropertyListenerBlock
+    private static let removeBlock: ListenerCall = AudioObjectRemovePropertyListenerBlock
+    typealias Listen = (AudioObjectID, AudioObjectPropertyAddress, DispatchQueue, @escaping Listener) -> OSStatus
     var defaultDevice: () -> AudioDeviceID? = { OutputAudio.defaultDevice() }
     var describe: (AudioDeviceID) -> AudioOutputDevice? = { AudioDeviceAccess.describe($0) }
     var outputs: () -> [AudioOutputDevice] = { AudioDeviceAccess.outputs() }
@@ -119,11 +126,11 @@ struct AudioLimitBackend {
     var setMuted: (Bool, AudioDeviceID) -> Bool = { OutputAudio.setMuted($0, device: $1) }
     var addListener: Listen = { object, address, queue, block in
         var address = address
-        return AudioObjectAddPropertyListenerBlock(object, &address, queue, block)
+        return Self.addBlock(object, &address, queue, block)
     }
     var removeListener: Listen = { object, address, queue, block in
         var address = address
-        return AudioObjectRemovePropertyListenerBlock(object, &address, queue, block)
+        return Self.removeBlock(object, &address, queue, block)
     }
 }
 
@@ -153,11 +160,11 @@ final class DeviceVolumeLimits {
     private var deviceProblem: String?
     /// Bumped by every wake and cancellation; a stale wake retry does nothing.
     private(set) var wakeGeneration = 0
-    @ObservationIgnored private var wakeWait: AudioObjectPropertyListenerBlock?
-    @ObservationIgnored private lazy var defaultListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+    @ObservationIgnored private var wakeWait: AudioLimitBackend.Listener?
+    @ObservationIgnored private lazy var defaultListener: AudioLimitBackend.Listener = { [weak self] _, _ in
         Task { @MainActor in self?.deviceChanged() }
     }
-    @ObservationIgnored private lazy var volumeListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+    @ObservationIgnored private lazy var volumeListener: AudioLimitBackend.Listener = { [weak self] _, _ in
         Task { @MainActor in self?.enforce() }
     }
 
@@ -204,7 +211,7 @@ final class DeviceVolumeLimits {
 
     private func waitForWakeOutput(deviceLimitsEnabled: Bool) {
         let generation = wakeGeneration
-        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        let block: AudioLimitBackend.Listener = { [weak self] _, _ in
             Task { @MainActor in self?.wakeOutputChanged(generation: generation, deviceLimitsEnabled: deviceLimitsEnabled) }
         }
         guard audio.addListener(AudioObjectID(kAudioObjectSystemObject), Self.defaultAddress, queue, block) == noErr else {

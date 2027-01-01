@@ -253,6 +253,38 @@ final class ShareConnectionRecoveryTests: XCTestCase {
         XCTAssertEqual(state.withLock { $0.attempts }, 1)
     }
 
+    func testOnlyTheSameProtocolPortAndExportCountAsMounted() throws {
+        func isMounted(_ wanted: String, _ mounted: String) throws -> Bool {
+            let first = try XCTUnwrap(URL(string: wanted)), second = try XCTUnwrap(URL(string: mounted))
+            let result = ShareAutoConnect.sharesToMount(wanted: [first], mounted: [second]).isEmpty
+            XCTAssertEqual(result, ShareAddress.isSameShare(second, first))
+            return result
+        }
+        XCTAssertTrue(try isMounted("cifs://NAS:445/users/folder", "smb://nas.example.edu/Users"))
+        XCTAssertTrue(try isMounted("smb://nas:8445/users", "smb://nas.local:8445/users"))
+        XCTAssertFalse(try isMounted("smb://nas:8445/users", "smb://nas/users"))
+        XCTAssertFalse(try isMounted("smb://nas/users", "afp://nas/users"))
+        XCTAssertFalse(try isMounted("smb://nas/users", "nfs://nas/users"))
+        XCTAssertFalse(try isMounted("https://nas/dav/one", "https://nas/dav/two"))
+        XCTAssertTrue(try isMounted("https://nas/dav/one/", "https://nas:443/dav/one"))
+        XCTAssertFalse(try isMounted("https://nas/dav/one", "https://nas/dav//one"))
+        XCTAssertTrue(try isMounted("http://nas/dav/one", "http://nas:80/dav/one"))
+        XCTAssertFalse(try isMounted("https://nas/dav/one", "http://nas/dav/one"))
+        XCTAssertNotNil(ShareAddress.problem("http://nas/dav/one"))
+    }
+
+    func testSystemAliasConfirmationDoesNotCrossProtocolsOrPorts() async {
+        for other in ["afp://files.example.org/users", "smb://files.example.org:8445/users"] {
+            let alias = NetworkShares.Share(mountPoint: share.mountPoint, serverURL: URL(string: other)!)
+            let mounter = ShareMounter(safety: ShareMountSafety(), mounted: { [alias] },
+                attempt: { _, _, terminal in terminal(); return .mounted },
+                recover: { _ in XCTFail("Unexpected reset"); return false }, directory: { _ in nil },
+                clock: { 1000 }, resetDate: { 0 }, saveResetDate: { _ in }, log: { _ in })
+            let connected = await mounter.mount(url)
+            XCTAssertFalse(connected, other)
+        }
+    }
+
     func testAShareTheSystemReportsConnectedUnderAnotherNameIsNotMountedTwice() async {
         let alias = NetworkShares.Share(mountPoint: share.mountPoint, serverURL: URL(string: "smb://files.example.org/\(ShareAddress.sharePath(url))")!)
         let state = ShareTestState()

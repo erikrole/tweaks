@@ -175,6 +175,55 @@ final class AudioActionsTests: XCTestCase {
         XCTAssertTrue(controller.shouldRun(.cleanCopiedLinks))
     }
 
+    func testSettingsPauseAndResumeRealWatcherAndPrivateClipboard() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let watcher = DownloadsWatcher(folder: folder, fileIsOpen: { _ in false })
+        XCTAssertTrue(TweakSettings.prepareFirstLaunch(defaults: defaults))
+        let model = TweakSettings(defaults: defaults)
+        let controller = TweakController(defaults: defaults, downloads: watcher, pasteboard: pasteboard)
+        controller.settings = model
+        let panel = SettingsWindowController(settings: model, tweaks: controller, launchAtLogin: LaunchAtLoginController())
+        defer { watcher.stop(); controller.linkCleaner.stop(); panel.close() }
+        model.onChange = { [weak controller] in controller?.apply($0) }
+        let rename = try XCTUnwrap(panel.toggles[.lowercaseExtensions])
+        let links = try XCTUnwrap(panel.toggles[.cleanCopiedLinks])
+        rename.performClick(nil)
+        links.performClick(nil)
+        await watcher.waitUntilReady()
+        XCTAssertTrue(watcher.isRunning)
+        controller.toggleAutomationPause()
+        XCTAssertFalse(watcher.isRunning)
+        XCTAssertEqual(controller.featureStatus(for: .cleanCopiedLinks).phase, .paused)
+        try Data("keep".utf8).write(to: folder.appending(path: "Paused.JPG"))
+        let unclean = "https://example.invalid/?utm_source=test"
+        pasteboard.clearContents()
+        pasteboard.setString(unclean, forType: .string)
+        controller.toggleAutomationPause()
+        await watcher.waitUntilReady()
+        XCTAssertTrue(watcher.isRunning)
+        XCTAssertEqual(model.enabled, [.lowercaseExtensions, .cleanCopiedLinks])
+        try Data("new".utf8).write(to: folder.appending(path: "After.JPG"))
+        let now = Date()
+        await watcher.scan(now: now)
+        await watcher.scan(now: now.addingTimeInterval(5))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["After.jpg", "Paused.JPG"])
+        XCTAssertEqual(pasteboard.string(forType: .string), unclean)
+        pasteboard.clearContents()
+        pasteboard.setString("https://example.invalid/?id=7&utm_source=test", forType: .string)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !controller.linkCleaner.canRestore && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(pasteboard.string(forType: .string), "https://example.invalid/?id=7")
+        XCTAssertTrue(controller.recentActions.entries.contains { $0.message.contains("After.jpg") })
+        rename.performClick(nil)
+        links.performClick(nil)
+        XCTAssertFalse(watcher.isRunning)
+        XCTAssertTrue(model.enabled.isEmpty)
+    }
+
     func testCancelledDownloadSessionDoesNotProcessFilesArrivingDuringPause() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

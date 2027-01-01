@@ -19,6 +19,61 @@ final class ReviewKeepAwakeTests: XCTestCase {
         return (KeepAwake(defaults: defaults), { defaults.removePersistentDomain(forName: domain) })
     }
 
+    func testUnregisteringDuringAPressCancelsThePendingHold() async throws {
+        let domain = "TweaksPendingHold-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        XCTAssertTrue(TweakSettings.prepareFirstLaunch(defaults: defaults))
+        let controller = TweakController(defaults: defaults)
+        controller.settings = TweakSettings(defaults: defaults)
+        var events: [String] = []
+        let gesture = TapOrHold(onTap: { events.append("tap") }, onHold: { events.append("hold") })
+        controller.awakeTapOrHold = gesture
+        gesture.pressed()
+        // No shortcut is assigned, so this only runs the unregister path.
+        controller.apply(.keepAwakeHotKey)
+        try await Task.sleep(for: .seconds(TapOrHold.holdDelay + 0.1))
+        gesture.released()
+        XCTAssertTrue(events.isEmpty, "Cancelled press fired \(events)")
+        XCTAssertNil(controller.awakeTapOrHold)
+        XCTAssertNil(controller.keepAwake.session)
+    }
+
+    func testOnlyCompletedPressesProduceOneTapOrHold() async throws {
+        var events: [String] = []
+        let gesture = TapOrHold(onTap: { events.append("tap") }, onHold: { events.append("hold") })
+        gesture.pressed()
+        gesture.released()
+        gesture.released()
+        XCTAssertEqual(events, ["tap"])
+        gesture.pressed()
+        try await Task.sleep(for: .seconds(TapOrHold.holdDelay + 0.2))
+        gesture.released()
+        XCTAssertEqual(events, ["tap", "hold"])
+    }
+
+    func testLinkSwitchGatesAwakeCommandsButLeavesFinderReviewsAvailable() throws {
+        let domain = "TweaksLinkRouting-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        XCTAssertTrue(TweakSettings.prepareFirstLaunch(defaults: defaults))
+        let model = TweakSettings(defaults: defaults)
+        func route(_ path: String) throws -> AppDelegate.Destination? {
+            AppDelegate.destination(for: try XCTUnwrap(URL(string: "tweaks://" + path)), settings: model)
+        }
+        for allowed in [false, true, false] {
+            model.set(.keepAwakeHotKey, on: !allowed)
+            model.set(.keepAwakeLinks, on: allowed)
+            for path in ["awake/away", "awake/stop", "awake/screenoff", "awake?minutes=5"] {
+                XCTAssertEqual(try route(path), allowed ? .keepAwake : nil)
+            }
+            XCTAssertEqual(try route("images?file=/tmp/sample.png"), .reviewImages([URL(fileURLWithPath: "/tmp/sample.png")]))
+            XCTAssertEqual(try route("overcast?file=/tmp/sample.mp3"), .reviewAudio([URL(fileURLWithPath: "/tmp/sample.mp3")]))
+            XCTAssertNil(try route("overcast?file=/tmp/sample.png"))
+            XCTAssertNil(try route("other/away"))
+        }
+    }
+
     /// Finding 14: a locked, switched-away or sleeping Mac keeps the dimmer paused, so a
     /// relaunch or wake at the lock screen neither declares activity nor dims.
     func testDimmerStaysPausedWhileLockedOrAsleep() {

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- New installations start with all tweaks off, no global shortcuts and no saved
+  network shares. Existing installations retain their choices. Accessibility
+  reminders appear only when an enabled feature needs permission.
+- Keep Awake links have their own switch. A share mounted by IP address no
+  longer counts as a match for an unrelated named server with the same export.
+
+
 - General now groups eight menu bar switches, including the existing mute
   indicator. Battery percentage, Wi-Fi, external displays and Time Machine
   respond to Mac state. Matching builds of Monitor, Refresh and Cutdown

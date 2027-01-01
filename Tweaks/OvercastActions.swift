@@ -70,7 +70,7 @@ enum OvercastPage {
       links: Array.from(document.querySelectorAll('a[href]')).filter(a => {
         const u = new URL(a.href, location.href);
         return u.protocol === 'https:' && u.hostname === 'overcast.fm' && u.pathname.startsWith('/+');
-      }).map(a => ({href: a.href, text: a.textContent || ''}))
+      }).map(a => ({href: a.href, text: a.innerText || a.textContent || ''}))
     }))()
     """#
 
@@ -84,9 +84,11 @@ enum OvercastPage {
     })()
     """#
 
+    // Preserve punctuation and emoji sequences. The site may omit a comma before a year.
     static func titleKey(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-            .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
+        text.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .replacingOccurrences(of: #"(?<=\d),(?=\s+\d{4}\b)"#, with: "", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     static func confirms(file: URL, links: [[String: String]], excluding baseline: Set<String>) -> Bool {
@@ -100,7 +102,7 @@ enum OvercastPage {
             let suffix = String(candidate.dropFirst(title.count))
             // Overcast appends a date to each upload's link. A longer filename
             // sharing a prefix must never advance the selected file's batch.
-            return suffix.isEmpty || suffix.range(of: #"^(today|yesterday|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[0-9]{1,2}(?:[0-9]{4})?)$"#,
+            return suffix.isEmpty || suffix.range(of: #"^ (today|yesterday|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\.? (?:0?[1-9]|[12]\d|3[01])(?: \d{4})?)$"#,
                                                    options: .regularExpression) != nil
         }
     }

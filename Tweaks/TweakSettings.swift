@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Every tweak and whether it's on. Defaults match the Supercharge setup Tweaks replaced.
+/// Every tweak and whether it's on. Existing profiles retain the defaults from earlier releases.
 enum Tweak: String, CaseIterable, Identifiable, Sendable {
     case capsLockNoDelay
     case wakeVolumeLimit
@@ -23,6 +23,7 @@ enum Tweak: String, CaseIterable, Identifiable, Sendable {
     case preferEthernetForVPN
     case vpnReconnectReminder
     case keepAwakeHotKey
+    case keepAwakeLinks
     case windowLayouts
     case deviceVolumeLimits
     case safeEjectHotKey
@@ -68,6 +69,7 @@ enum Tweak: String, CaseIterable, Identifiable, Sendable {
         case .preferEthernetForVPN: "Move GlobalProtect to Ethernet"
         case .vpnReconnectReminder: "Remind me to reconnect GlobalProtect"
         case .keepAwakeHotKey: "Keep Awake shortcuts"
+        case .keepAwakeLinks: "Allow Keep Awake links"
         case .windowLayouts: "Restore saved window layouts"
         case .deviceVolumeLimits: "Enforce device limits on switch and volume changes"
         case .safeEjectHotKey: "Safe-eject shortcut"
@@ -101,6 +103,7 @@ enum Tweak: String, CaseIterable, Identifiable, Sendable {
         case .quitOnLastWindow: "For the apps listed below."
         case .unmountSharesBeforeSleep: "Unmounts NAS shares as the Mac sleeps so waking on another network doesn't stall, then reconnects them once the server is reachable. A share with an open file, and every share while a render engine is running, stays connected."
         case .keepAwakeHotKey: "Tap the Keep Awake shortcut to keep the screen on; hold it for Away (awake and unlocked, the screen dims when idle). Tap again to stop (in the last five minutes of a timed session a tap adds an hour); hold while Away to stop. Click the menu bar icon for the panel. Stops itself at 15% battery. Turning this off removes the shortcuts only; a running session continues until you stop it."
+        case .keepAwakeLinks: "Allow tweaks://awake links from other apps and scripts to start or stop sessions, dim the display or keep this Mac awake and unlocked in Away mode."
         case .windowLayouts: "Save a layout for each monitor arrangement. Matching open windows return when that setup reconnects; closed and ambiguous windows stay untouched."
         case .deviceVolumeLimits: "Apply your chosen limits when changing output devices or raising the volume. Devices with hardware-only volume controls are left alone."
         case .safeEjectHotKey: "Set a shortcut to eject idle external drives. Drives in use stay connected, and the processes using them are listed below."
@@ -144,6 +147,22 @@ final class TweakSettings {
 
     static let shareURLsKey = "autoConnectShareURLs"
 
+    /// Run before either lazy preference model is created. Older installs rely on
+    /// implicit on values, so changing their fallback would disable saved workflows.
+    static func prepareFirstLaunch(defaults: UserDefaults) -> Bool {
+        guard defaults.object(forKey: "hasLaunched") == nil else { return false }
+        for tweak in Tweak.allCases where defaults.object(forKey: tweak.rawValue) == nil {
+            defaults.set(false, forKey: tweak.rawValue)
+        }
+        if defaults.object(forKey: shareURLsKey) == nil,
+           defaults.stringArray(forKey: Tweak.autoConnectShares.rawValue) == nil {
+            defaults.set([String](), forKey: shareURLsKey)
+        }
+        ShortcutStore.prepareFirstLaunch(defaults: defaults)
+        defaults.set(true, forKey: "hasLaunched")
+        return true
+    }
+
     init(defaults: UserDefaults = .standard,
          mountedShares: () -> [String] = { NetworkShares.mounted().map(\.serverURL.absoluteString) }) {
         self.defaults = defaults
@@ -171,7 +190,7 @@ final class TweakSettings {
 
     static let defaultQuitApps = ["com.apple.Preview", "com.apple.TextEdit"]
 
-    /// Network shares kept connected; starts from whatever is mounted on first run.
+    /// Network shares kept connected; new profiles start empty.
     private(set) var autoShares: [String] = []
 
     func setAutoShares(_ urls: [String]) {

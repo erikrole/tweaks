@@ -55,6 +55,24 @@ final class OvercastActionsTests: XCTestCase {
                                             links: [["href": "https://overcast.fm/+prefix", "text": "abc Nov 7"]], excluding: []))
     }
 
+    func testSymbolTitlesRequireTheMatchingNewEpisode() throws {
+        let file = try audio("🎙️.mp3")
+        let link = ["href": "https://overcast.fm/+new", "text": "🎙️ Nov 7"]
+        XCTAssertTrue(OvercastPage.confirms(file: file, links: [link], excluding: []))
+        XCTAssertFalse(OvercastPage.confirms(file: file, links: [link], excluding: ["https://overcast.fm/+new"]))
+        for title in ["📻 Nov 7", "🎙️📻 Nov 7", "Nov 7"] {
+            XCTAssertFalse(OvercastPage.confirms(file: file,
+                links: [["href": "https://overcast.fm/+other", "text": title]], excluding: []))
+        }
+        for (name, other) in [("👩‍💻", "👩💻"), ("A&B", "AB"), ("Clip", "ClipToday"), ("Clip", "Clip Nov 99")] {
+            let source = try audio(name + ".mp3")
+            XCTAssertFalse(OvercastPage.confirms(file: source,
+                links: [["href": "https://overcast.fm/+other", "text": other]], excluding: []), other)
+            XCTAssertTrue(OvercastPage.confirms(file: source,
+                links: [["href": "https://overcast.fm/+right", "text": name + "\nNov 7, 2026"]], excluding: []), name)
+        }
+    }
+
     private let fixture = #"""
     <!doctype html><title>Offline Overcast fixture</title>
     <input type="file" multiple>
@@ -65,7 +83,8 @@ final class OvercastActionsTests: XCTestCase {
         window.receivedFiles.push({name: file.name, text: await file.text()});
         const a = document.createElement('a');
         a.href = 'https://overcast.fm/+fixture' + window.receivedFiles.length;
-        a.textContent = file.name.replace(/\.[^.]+$/, '') + ' Nov 7';
+        // A rendered line break separates a title from its date even when textContent joins them.
+        a.append(file.name.replace(/\.[^.]+$/, ''), document.createElement('br'), 'Nov 7');
         document.body.append(a);
       }
     };

@@ -18,6 +18,61 @@ final class RepairTests: XCTestCase {
         defaults = nil
     }
 
+    func testFirstLaunchWaitsForTeamMemberChoices() {
+        XCTAssertTrue(TweakSettings.prepareFirstLaunch(defaults: defaults))
+        let model = TweakSettings(defaults: defaults, mountedShares: { XCTFail("Unexpected discovery"); return [] })
+        XCTAssertTrue(model.enabled.isEmpty)
+        XCTAssertTrue(model.autoShares.isEmpty)
+        let shortcuts = ShortcutStore(defaults: defaults)
+        for action in ShortcutAction.allCases { XCTAssertNil(shortcuts.shortcut(for: action)) }
+        model.set(.cleanCopiedLinks, on: true)
+        XCTAssertFalse(TweakSettings.prepareFirstLaunch(defaults: defaults))
+        XCTAssertEqual(TweakSettings(defaults: defaults).enabled, [.cleanCopiedLinks])
+    }
+
+    func testFirstLaunchSettingsShowOnlyOptInControls() throws {
+        XCTAssertTrue(TweakSettings.prepareFirstLaunch(defaults: defaults))
+        let model = TweakSettings(defaults: defaults)
+        let controller = TweakController(defaults: defaults)
+        controller.settings = model
+        let panel = SettingsWindowController(settings: model, tweaks: controller, launchAtLogin: LaunchAtLoginController())
+        defer { panel.close() }
+        let root = try XCTUnwrap(panel.window?.contentView)
+        panel.window?.setContentSize(NSSize(width: 960, height: 760))
+        for tab in SettingsTab.allCases {
+            panel.selectPane(tab)
+            panel.sync()
+            root.layoutSubtreeIfNeeded()
+            for tweak in tab.tweaks {
+                XCTAssertEqual(panel.toggles[tweak]?.state, .off, tweak.title)
+                XCTAssertTrue(panel.accessNotes[tweak]?.isHidden == true, tweak.title)
+            }
+        }
+    }
+
+    func testLinkPermissionIsIndependentOfKeyboardShortcuts() {
+        XCTAssertTrue(TweakSettings.prepareFirstLaunch(defaults: defaults))
+        let model = TweakSettings(defaults: defaults)
+        model.set(.keepAwakeHotKey, on: true)
+        XCTAssertFalse(model.isOn(.keepAwakeLinks))
+        model.set(.keepAwakeLinks, on: true)
+        model.set(.keepAwakeHotKey, on: false)
+        XCTAssertTrue(TweakSettings(defaults: defaults).isOn(.keepAwakeLinks))
+    }
+
+    func testExistingProfilesKeepImplicitAndExplicitPreferences() {
+        defaults.set(true, forKey: "hasLaunched")
+        defaults.set(false, forKey: Tweak.capsLockNoDelay.rawValue)
+        defaults.set(["smb://example.invalid/projects"], forKey: "autoConnectShares")
+        XCTAssertFalse(TweakSettings.prepareFirstLaunch(defaults: defaults))
+        let model = TweakSettings(defaults: defaults)
+        XCTAssertTrue(model.isOn(.muteIcon))
+        XCTAssertTrue(model.isOn(.keepAwakeLinks))
+        XCTAssertFalse(model.isOn(.capsLockNoDelay))
+        XCTAssertEqual(model.autoShares, ["smb://example.invalid/projects"])
+        XCTAssertTrue(model.isOn(.autoConnectShares))
+    }
+
     func testLegacyShareArrayMigratesOnceAndEditingDoesNotEnableIt() {
         let urls = ["smb://example.invalid/projects"]
         defaults.set(urls, forKey: "autoConnectShares")

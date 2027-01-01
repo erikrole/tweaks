@@ -99,6 +99,12 @@ final class ShortcutStore {
     var onChange: ((ShortcutAction) -> Void)?
     private let defaults: UserDefaults
 
+    static func prepareFirstLaunch(defaults: UserDefaults) {
+        for action in ShortcutAction.allCases where defaults.object(forKey: key(action)) == nil {
+            defaults.set(Data(), forKey: key(action))
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         // Explicit assignments win over defaults. Resolve legacy duplicates in a

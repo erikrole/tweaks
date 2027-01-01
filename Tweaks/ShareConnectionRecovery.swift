@@ -460,7 +460,7 @@ actor ShareMounter {
             // macOS said the share is connected, and one of that name is: it is mounted
             // under another of the server's names, which only the system can establish.
             if result == .mounted, let snapshot = mounted(),
-               snapshot.contains(where: { ShareAddress.sharePath($0.serverURL) == ShareAddress.sharePath(url) }) {
+               snapshot.contains(where: { ShareAddress.isSameExport($0.serverURL, url) }) {
                 cooldown[url] = nil
                 log("Share already connected under another server name")
                 return true

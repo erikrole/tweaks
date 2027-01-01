@@ -120,6 +120,9 @@ final class VerificationRegressionTests: XCTestCase {
                 }
             }
             checkGeometry()
+            // Exercise the visible-window layout path without covering the user's apps.
+            settingsWindow.window?.alphaValue = 0
+            settingsWindow.window?.ignoresMouseEvents = true
             settingsWindow.showWindow(nil)
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                 settingsWindow.window?.appearance = NSAppearance(named: appearance)

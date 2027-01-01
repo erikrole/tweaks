@@ -253,7 +253,6 @@ final class HotKey {
 final class TapOrHold {
     static let holdDelay: TimeInterval = 0.35
     private var timer: Timer?
-    private var heldFired = false
     private let onTap: () -> Void
     private let onHold: () -> Void
 
@@ -263,12 +262,11 @@ final class TapOrHold {
     }
 
     func pressed() {
-        heldFired = false
-        timer?.invalidate()
+        cancel()
         let timer = Timer(timeInterval: Self.holdDelay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.heldFired = true
+                self.timer = nil
                 self.onHold()
             }
         }
@@ -277,10 +275,14 @@ final class TapOrHold {
     }
 
     func released() {
+        guard timer != nil else { return } // Already held, cancelled or released.
+        cancel()
+        onTap()
+    }
+
+    func cancel() {
         timer?.invalidate()
         timer = nil
-        if !heldFired { onTap() }
-        heldFired = false
     }
 }
 

@@ -274,28 +274,40 @@ final class MuteIndicator {
     private var statusItem: NSStatusItem?
     private var listenedDevice: AudioDeviceID?
     private var isActive = false
+    /// Bumped by stop(); a device change queued by an earlier start does nothing.
+    private var generation = 0
+    private var deviceListener: AudioLimitBackend.Listener?
     private let queue = DispatchQueue(label: "Tweaks.mute")
+    private let audio: AudioLimitBackend
+    private let isMuted: () -> Bool
+    /// Replaces the real status item in tests.
+    private let setIconVisible: ((Bool) -> Void)?
 
-    private lazy var muteListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+    init(audio: AudioLimitBackend = AudioLimitBackend(),
+         isMuted: @escaping () -> Bool = { OutputAudio.isMuted() },
+         setIconVisible: ((Bool) -> Void)? = nil) {
+        self.audio = audio
+        self.isMuted = isMuted
+        self.setIconVisible = setIconVisible
+    }
+
+    private lazy var muteListener: AudioLimitBackend.Listener = { [weak self] _, _ in
         Task { @MainActor in self?.refresh() }
     }
 
-    private lazy var deviceListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-        Task { @MainActor in
-            self?.attachToDefaultDevice()
-            self?.refresh()
-        }
+    private static var defaultAddress: AudioObjectPropertyAddress {
+        .init(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     }
 
     func start() {
         guard !isActive else { return }
         isActive = true
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, deviceListener)
+        let generation = self.generation
+        let listener: AudioLimitBackend.Listener = { @Sendable [weak self] _, _ in
+            Task { @MainActor in self?.deviceChanged(generation: generation) }
+        }
+        deviceListener = listener
+        _ = audio.addListener(AudioObjectID(kAudioObjectSystemObject), Self.defaultAddress, queue, listener)
         attachToDefaultDevice()
         refresh()
     }
@@ -303,37 +315,41 @@ final class MuteIndicator {
     func stop() {
         guard isActive else { return }
         isActive = false
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, deviceListener)
+        generation += 1
+        if let deviceListener {
+            _ = audio.removeListener(AudioObjectID(kAudioObjectSystemObject), Self.defaultAddress, queue, deviceListener)
+        }
+        deviceListener = nil
         detach()
         hide()
     }
 
+    private func deviceChanged(generation: Int) {
+        guard isActive, generation == self.generation else { return }
+        attachToDefaultDevice()
+        refresh()
+    }
+
     private func attachToDefaultDevice() {
         detach()
-        guard let device = OutputAudio.defaultDevice() else { return }
-        var address = OutputAudio.muteAddress()
-        AudioObjectAddPropertyListenerBlock(device, &address, queue, muteListener)
+        guard let device = audio.defaultDevice() else { return }
+        _ = audio.addListener(device, OutputAudio.muteAddress(), queue, muteListener)
         listenedDevice = device
     }
 
     private func detach() {
         guard let device = listenedDevice else { return }
-        var address = OutputAudio.muteAddress()
-        AudioObjectRemovePropertyListenerBlock(device, &address, queue, muteListener)
+        _ = audio.removeListener(device, OutputAudio.muteAddress(), queue, muteListener)
         listenedDevice = nil
     }
 
     private func refresh() {
         guard isActive else { return }
-        OutputAudio.isMuted() ? show() : hide()
+        isMuted() ? show() : hide()
     }
 
     private func show() {
+        if let setIconVisible { return setIconVisible(true) }
         guard statusItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let image = NSImage(systemSymbolName: "speaker.slash.fill", accessibilityDescription: "Sound muted")
@@ -346,13 +362,16 @@ final class MuteIndicator {
     }
 
     private func hide() {
+        if let setIconVisible { return setIconVisible(false) }
         guard let statusItem else { return }
         NSStatusBar.system.removeStatusItem(statusItem)
         self.statusItem = nil
     }
 
-    @objc private func unmute() {
-        OutputAudio.setMuted(false)
+    @objc func unmute() {
+        // A click can still arrive after stop() removed the icon.
+        guard isActive else { return }
+        if let device = audio.defaultDevice() { _ = audio.setMuted(false, device) }
         refresh()
     }
 }

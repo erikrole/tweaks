@@ -205,6 +205,8 @@ final class StatusControlsTests: XCTestCase {
         let controller = TweakController(defaults: defaults); controller.settings = settings
         let window = SettingsWindowController(settings: settings, tweaks: controller, launchAtLogin: LaunchAtLoginController())
         defer { window.close() }
+        window.window?.alphaValue = 0
+        window.window?.ignoresMouseEvents = true
         window.showWindow(nil); window.selectPane(.sleep)
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
         let scroll = try XCTUnwrap(descendants(window.window!.contentView!).compactMap { $0 as? NSScrollView }.first { $0.identifier?.rawValue == "settings-content" })
@@ -305,5 +307,117 @@ final class StatusControlsTests: XCTestCase {
         connector.stop()
         XCTAssertEqual(states.last?.phase, .ready)
         XCTAssertTrue(states.contains { $0.phase == .waiting })
+    }
+
+    /// All switches off, no shortcuts, no shares. `onChange` only records: wiring it to
+    /// `TweakController.apply` would start the real features.
+    private func switchPanel() -> (settings: TweakSettings, controller: TweakController, window: SettingsWindowController) {
+        XCTAssertTrue(TweakSettings.prepareFirstLaunch(defaults: defaults))
+        let settings = TweakSettings(defaults: defaults, mountedShares: { XCTFail("Unexpected discovery"); return [] })
+        let controller = TweakController(defaults: defaults); controller.settings = settings
+        let window = SettingsWindowController(settings: settings, tweaks: controller, launchAtLogin: LaunchAtLoginController())
+        return (settings, controller, window)
+    }
+
+    private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap { descendants($0) } }
+
+    func testEverySwitchTogglesOnlyItselfPersistsAndReturnsToOff() throws {
+        let (settings, controller, window) = switchPanel()
+        defer { window.close() }
+        var changes: [Tweak] = []
+        settings.onChange = { changes.append($0) }
+        // Explicit, so a changed permission flag or status cannot pass as its own oracle.
+        let needsAccess: Set<Tweak> = [.blockMusicLaunch, .clearNotificationsHotKey, .dismissShortcutNotifications,
+                                       .greenButtonFills, .quitOnLastWindow, .windowLayouts]
+        let needsSetup: Set<Tweak> = [.clearNotificationsHotKey, .keepAwakeHotKey, .safeEjectHotKey, .windowLayouts,
+                                      .deviceVolumeLimits, .autoConnectShares]
+        let root = try XCTUnwrap(window.window?.contentView)
+        let bannerTitle = try XCTUnwrap(descendants(root).compactMap { $0 as? NSTextField }
+            .first { $0.stringValue == "Accessibility permission needed" })
+        let baseline = try XCTUnwrap(defaults.persistentDomain(forName: domain))
+        var visited: [Tweak] = []
+
+        for tab in SettingsTab.allCases {
+            window.selectPane(tab)
+            for tweak in tab.tweaks {
+                visited.append(tweak)
+                let name = tweak.rawValue
+                let toggle = try XCTUnwrap(window.toggles[tweak], name)
+                let note = try XCTUnwrap(window.accessNotes[tweak], name)
+                let activity = try XCTUnwrap(window.activityStatusRows[tweak], name)
+                XCTAssertTrue(toggle.isDescendant(of: root), "\(name) is not on the \(tab.title) page")
+                XCTAssertEqual(toggle.identifier?.rawValue, name)
+                XCTAssertEqual(toggle.title, tweak.title)
+                XCTAssertTrue(toggle.isEnabled, name)
+
+                changes = []
+                toggle.performClick(nil)
+                window.sync()
+                XCTAssertEqual(changes, [tweak], name)
+                XCTAssertEqual(settings.enabled, [tweak], name)
+                XCTAssertEqual(Set(window.toggles.filter { $0.value.state == .on }.keys), [tweak], name)
+                var expected = baseline
+                expected[name] = true
+                XCTAssertEqual(defaults.persistentDomain(forName: domain) as NSDictionary?, expected as NSDictionary, name)
+                XCTAssertEqual(TweakSettings(defaults: defaults).enabled, [tweak], "\(name) after reload")
+
+                let blocked = needsAccess.contains(tweak) && !controller.hasAccessibility
+                let phase: FeatureRuntime.Phase = blocked ? .blocked : (needsSetup.contains(tweak) ? .waiting : .ready)
+                let status = controller.featureStatus(for: tweak)
+                XCTAssertEqual(status.phase, phase, name)
+                XCTAssertFalse(note.isHidden, name)
+                XCTAssertEqual(note.stringValue, status.text, name)
+                XCTAssertEqual(window.activityStatusLabels[tweak]?.stringValue, status.text, name)
+                XCTAssertEqual(activity.isHidden, phase == .ready, name)
+                XCTAssertEqual(bannerTitle.isHiddenOrHasHiddenAncestor, !blocked, name)
+
+                changes = []
+                toggle.performClick(nil)
+                window.sync()
+                XCTAssertEqual(changes, [tweak], name)
+                XCTAssertEqual(toggle.state, .off, name)
+                XCTAssertTrue(settings.enabled.isEmpty, name)
+                XCTAssertEqual(defaults.persistentDomain(forName: domain) as NSDictionary?, baseline as NSDictionary, name)
+                XCTAssertTrue(TweakSettings(defaults: defaults).enabled.isEmpty, "\(name) after reload")
+                XCTAssertEqual(controller.featureStatus(for: tweak).phase, .off, name)
+                XCTAssertTrue(note.isHidden && activity.isHidden, name)
+                XCTAssertTrue(bannerTitle.isHiddenOrHasHiddenAncestor, name)
+            }
+        }
+        XCTAssertEqual(visited.count, Tweak.allCases.count, "each switch is on exactly one page")
+        XCTAssertEqual(Set(visited), Set(Tweak.allCases))
+        XCTAssertNil(controller.keepAwake.session)
+        XCTAssertTrue(controller.recentActions.entries.isEmpty)
+    }
+
+    func testSwitchesStayIndependentWhenCombinedAndOnlyAutomationPauses() throws {
+        // A saved pause is loaded before the controller installs its callback, so no feature is applied.
+        defaults.set(Date().addingTimeInterval(3600), forKey: "fileAutomationPausedUntil")
+        let (settings, controller, window) = switchPanel()
+        defer { window.close() }
+        var on: Set<Tweak> = []
+        for tweak in Tweak.allCases {
+            try XCTUnwrap(window.toggles[tweak]).performClick(nil)
+            on.insert(tweak)
+            XCTAssertEqual(settings.enabled, on, tweak.rawValue)
+            XCTAssertEqual(TweakSettings(defaults: defaults).enabled, on, tweak.rawValue)
+        }
+        window.sync()
+        let pausable: Set<Tweak> = [.lowercaseExtensions, .calendarInvites, .unzipDownloads, .duplicateDownloads,
+                                    .dmgInstaller, .cleanCopiedLinks]
+        for tweak in Tweak.allCases {
+            XCTAssertEqual(window.toggles[tweak]?.state, .on, "\(tweak) keeps its saved switch while paused")
+            XCTAssertEqual(controller.featureStatus(for: tweak).phase == .paused, pausable.contains(tweak), tweak.rawValue)
+            XCTAssertEqual(controller.shouldRun(tweak), !pausable.contains(tweak), tweak.rawValue)
+        }
+        for tweak in Tweak.allCases {
+            try XCTUnwrap(window.toggles[tweak]).performClick(nil)
+            on.remove(tweak)
+            XCTAssertEqual(settings.enabled, on, tweak.rawValue)
+            XCTAssertEqual(TweakSettings(defaults: defaults).enabled, on, tweak.rawValue)
+            XCTAssertEqual(controller.featureStatus(for: tweak).phase, .off, tweak.rawValue)
+        }
+        XCTAssertTrue(controller.automationPause.isPaused, "switches never end a pause")
+        XCTAssertNil(controller.keepAwake.session)
     }
 }

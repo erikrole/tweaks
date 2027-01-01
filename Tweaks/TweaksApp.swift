@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        let firstLaunch = TweakSettings.prepareFirstLaunch(defaults: .standard)
         controller.settings = settings
         settings.onChange = { [weak self] tweak in
             self?.controller.apply(tweak)
@@ -64,8 +65,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppUpdate.busyReason = { [weak self] in self?.controller.updateBusyReason }
         AppUpdate.checkOnLaunch()
 
-        let firstLaunch = UserDefaults.standard.object(forKey: "hasLaunched") == nil
-        UserDefaults.standard.set(true, forKey: "hasLaunched")
         if firstLaunch { showSettings() }
     }
 
@@ -84,16 +83,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         route(url)
     }
 
+    enum Destination: Equatable {
+        case reviewImages([URL]), reviewAudio([URL]), keepAwake
+    }
+
+    /// Both queued launch URLs and new events use the current permission.
+    static func destination(for url: URL, settings: TweakSettings) -> Destination? {
+        if let files = ImageActionRequest.files(from: url) { return .reviewImages(files) }
+        if let files = OvercastUploadRequest.files(from: url) { return .reviewAudio(files) }
+        guard url.scheme == "tweaks", url.host() == "awake", settings.isOn(.keepAwakeLinks) else { return nil }
+        return .keepAwake
+    }
+
     private func route(_ url: URL) {
-        if let files = ImageActionRequest.files(from: url) {
-            controller.imageActions.show(files)
-            return
+        switch Self.destination(for: url, settings: settings) {
+        case .reviewImages(let files): controller.imageActions.show(files)
+        case .reviewAudio(let files): controller.overcastActions.show(files)
+        case .keepAwake: controller.keepAwake.handle(url)
+        case nil: break
         }
-        if let files = OvercastUploadRequest.files(from: url) {
-            controller.overcastActions.show(files)
-            return
-        }
-        controller.keepAwake.handle(url)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -218,7 +226,7 @@ final class TweakController {
     private let mute = MuteIndicator()
     private let menuBarRules = MenuBarRules()
     private let music = MusicLaunchBlocker()
-    private let downloads = DownloadsWatcher()
+    private let downloads: DownloadsWatcher
     private let dmg = DMGInstaller()
     private let shortcutBanners = ShortcutBannerDismisser()
     private let greenButton = GreenButtonFill()
@@ -232,7 +240,7 @@ final class TweakController {
     private let shareSleep: ShareSleepManager
     private let shareConnect = ShareAutoConnect()
     let ethernetHandoff = EthernetVPNHandoff()
-    let vpnReminder = VPNReminder()
+    let vpnReminder: VPNReminder
 
     let windowLayouts: WindowLayouts
     let volumeLimits: DeviceVolumeLimits
@@ -254,18 +262,21 @@ final class TweakController {
     let shortcuts: ShortcutStore
     @ObservationIgnored private var hotKeys: [ShortcutAction: HotKey] = [:]
     private(set) var shortcutErrors: [ShortcutAction: String] = [:]
-    @ObservationIgnored private var awakeTapOrHold: TapOrHold?
+    @ObservationIgnored var awakeTapOrHold: TapOrHold?
     let keepAwake: KeepAwake
     private var capsLockTimer: Timer?
     private var accessibilityTimer: Timer?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, vpnReminder: VPNReminder = VPNReminder(),
+         downloads: DownloadsWatcher = DownloadsWatcher(), pasteboard: NSPasteboard = .general) {
+        self.vpnReminder = vpnReminder
+        self.downloads = downloads
         keepAwake = KeepAwake(defaults: defaults)
         shareSleep = ShareSleepManager(defaults: defaults)
         windowLayouts = WindowLayouts(defaults: defaults)
         volumeLimits = DeviceVolumeLimits(defaults: defaults)
         shortcuts = ShortcutStore(defaults: defaults)
-        linkCleaner = LinkCleaner(defaults: defaults)
+        linkCleaner = LinkCleaner(defaults: defaults, pasteboard: pasteboard)
         automationPause = AutomationPause(defaults: defaults)
         downloads.onStatus = { [weak self] status in
             for tweak in [Tweak.lowercaseExtensions, .calendarInvites, .unzipDownloads, .duplicateDownloads] {
@@ -275,6 +286,7 @@ final class TweakController {
         shareConnect.onStatus = { [weak self] in self?.updateRuntime(.autoConnectShares, status: $0) }
         shareSleep.onStatus = { [weak self] in self?.updateRuntime(.unmountSharesBeforeSleep, status: $0) }
         ethernetHandoff.onStatus = { [weak self] in self?.updateRuntime(.preferEthernetForVPN, status: $0) }
+        vpnReminder.onStatus = { [weak self] in self?.updateRuntime(.vpnReconnectReminder, status: $0) }
         keepAwake.onAction = { [weak self] in self?.recentActions.record($0) }
         keepAwake.extendHint = { [weak self] in
             guard let self else { return nil }
@@ -393,7 +405,7 @@ final class TweakController {
     }
 
     private func armAccessibilityTimer() {
-        if hasAccessibility {
+        if hasAccessibility || settings?.enabled.contains(where: \.needsAccessibility) != true {
             accessibilityTimer?.invalidate()
             accessibilityTimer = nil
             return
@@ -408,6 +420,7 @@ final class TweakController {
     }
 
     func apply(_ tweak: Tweak) {
+        if tweak.needsAccessibility { armAccessibilityTimer() }
         let on = shouldRun(tweak)
         switch tweak {
         case .capsLockNoDelay:
@@ -487,6 +500,7 @@ final class TweakController {
             on ? vpnReminder.start() : vpnReminder.stop()
         case .unmountSharesBeforeSleep:
             on ? shareSleep.start() : shareSleep.stop()
+        case .keepAwakeLinks: break // Checked when a URL arrives.
         case .keepAwakeHotKey:
             register(.keepAwake)
             register(.keepAwakePanel)
@@ -502,6 +516,10 @@ final class TweakController {
 
     /// (Re)registers one action's global shortcut from the store, if its tweak is on.
     func register(_ action: ShortcutAction) {
+        if action == .keepAwake {
+            awakeTapOrHold?.cancel()
+            awakeTapOrHold = nil
+        }
         hotKeys[action]?.unregister()
         hotKeys[action] = nil
         shortcutErrors[action] = nil

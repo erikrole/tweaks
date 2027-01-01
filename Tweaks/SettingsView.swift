@@ -310,14 +310,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             let status = tweaks.featureStatus(for: tweak)
             accessNotes[tweak]?.stringValue = status.text
             accessNotes[tweak]?.textColor = status.phase == .blocked ? .systemOrange : .secondaryLabelColor
-            accessNotes[tweak]?.isHidden = false
+            accessNotes[tweak]?.isHidden = status.phase == .off
             activityStatusLabels[tweak]?.stringValue = status.text
             let lower = searchQuery.lowercased()
             let matchesQuery = lower.isEmpty || tweak.title.lowercased().contains(lower) || status.text.lowercased().contains(lower)
             let hiddenByPhase = lower.isEmpty && showAllStatuses.state != .on && [.ready, .off].contains(status.phase)
             activityStatusRows[tweak]?.isHidden = !matchesQuery || hiddenByPhase
         }
-        accessRow.isHidden = tweaks.hasAccessibility
+        accessRow.isHidden = tweaks.hasAccessibility || !settings.enabled.contains(where: \.needsAccessibility)
         for (action, recorder) in recorders {
             recorder.display(tweaks.shortcuts.shortcut(for: action), error: tweaks.shortcutErrors[action])
         }
